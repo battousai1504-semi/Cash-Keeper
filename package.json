@@ -1,0 +1,11 @@
+{
+  "name": "cash-keeper",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.18.0"},
+  "scripts": {
+    "start": "node dev.mjs",
+    "build": "node build.mjs",
+    "test": "node --test"
+  }
+}
