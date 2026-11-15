@@ -1,4 +1,4 @@
-import {cp,mkdir,rm,writeFile} from 'node:fs/promises';
+import {cp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 
 const publicFiles = ['index.html','style.css','app.js','auth.js','views.js','data.js','finance.js','ocr.js','demo.js',
   'xlsx.js','sw.js','manifest.webmanifest','icons','ocr-assets'];
@@ -16,3 +16,12 @@ const workerConfig = {
   ]
 };
 await writeFile('dist/server/wrangler.json',JSON.stringify(workerConfig,null,2)+'\n');
+
+// Include hosting metadata when building from a configured Sites checkout.
+const hosting = await readFile('.openai/hosting.json').catch(error=>{
+  if (error.code !== 'ENOENT') throw error;
+});
+if (hosting) {
+  await mkdir('dist/.openai');
+  await writeFile('dist/.openai/hosting.json',hosting);
+}
