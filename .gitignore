@@ -1,8 +1,9 @@
 node_modules/
 dist/
-.local/
+.wrangler/
+.dev.vars*
 .env*
 !.env.example
-.openai/
 *.p8
 .DS_Store
+*.tsbuildinfo

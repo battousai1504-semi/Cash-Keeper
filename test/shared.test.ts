@@ -1,0 +1,60 @@
+import {describe, expect, it} from 'vitest';
+import {parseReceipt, suggestCategoryName} from '../shared/receipt';
+import {compactMoney, money, parseAmount} from '../shared/money';
+import {dueRecurring, nextOccurrence} from '../shared/recurring';
+import type {Recurring} from '../shared/types';
+
+describe('receipt parser', () => {
+  it('reads Vietnamese bank transfer screenshots', () => {
+    const result = parseReceipt(`Chuyển tiền thành công
+-1.250.000 VND
+Số dư khả dụng 12.000.000 VND
+Nội dung chuyển khoản
+NGUYEN VAN A chuyen tien dien thang 11
+Thời gian giao dịch
+21/11/2026 19:42:05
+Mã giao dịch FT2632512345`);
+    expect(result).toMatchObject({amount: 1250000, date: '2026-11-21', time: '19:42', note: 'NGUYEN VAN A chuyen tien dien thang 11'});
+  });
+
+  it('reads English bank receipts and shop receipts', () => {
+    expect(parseReceipt('Successfully transfer\nto TRAN THI B\nVND 70,000\nMessage: an trua\n03/01/2026 20:42').amount).toBe(70000);
+    const shop = parseReceipt('HIGHLANDS COFFEE\nTạm tính 59.000\nGiảm giá 10.000\nTổng cộng: 49.000đ\nNgày 05-12-2025 08:10');
+    expect(shop).toMatchObject({amount: 49000, date: '2025-12-05', time: '08:10', note: 'HIGHLANDS COFFEE'});
+  });
+
+  it('suggests categories from keywords', () => {
+    expect(suggestCategoryName('Thanh toan GrabFood')).toContain('ăn uống');
+    expect(suggestCategoryName('Highlands Coffee')).toContain('cà phê');
+  });
+});
+
+describe('money', () => {
+  it('formats and parses VND', () => {
+    expect(money(1250000)).toBe('1.250.000đ');
+    expect(money(-45000, 'auto')).toBe('−45.000đ');
+    expect(compactMoney(2_300_000)).toBe('2,3Tr');
+    expect(compactMoney(144_000)).toBe('144K');
+    expect(parseAmount('1.250.000đ')).toBe(1250000);
+    expect(parseAmount('1,250,000')).toBe(1250000);
+    expect(parseAmount('12a')).toBeNull();
+  });
+});
+
+describe('recurring', () => {
+  it('keeps the day of month and clamps short months', () => {
+    expect(nextOccurrence('2026-01-31', 'monthly', '2026-01-31')).toBe('2026-02-28');
+    expect(nextOccurrence('2026-02-28', 'monthly', '2026-01-31')).toBe('2026-03-31');
+    expect(nextOccurrence('2024-02-29', 'yearly', '2024-02-29')).toBe('2025-02-28');
+    expect(nextOccurrence('2026-11-28', 'weekly', '2026-11-28')).toBe('2026-12-05');
+  });
+
+  it('creates deterministic due entries', () => {
+    const rule: Recurring = {id: 'r1', name: 'Tiền nhà', type: 'expense', amount: 5_000_000, categoryId: 'cat-home', walletId: 'wallet-bank',
+      cadence: 'monthly', startDate: '2026-09-05', nextDate: '2026-09-05', active: true};
+    const {entries, rules} = dueRecurring([rule], '2026-11-28');
+    expect(entries.map(item => item.id)).toEqual(['rec-r1-2026-09-05', 'rec-r1-2026-10-05', 'rec-r1-2026-11-05']);
+    expect(rules[0].nextDate).toBe('2026-12-05');
+    expect(dueRecurring([{...rule, active: false}], '2026-11-28').entries).toHaveLength(0);
+  });
+});

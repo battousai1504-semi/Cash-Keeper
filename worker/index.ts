@@ -1,0 +1,369 @@
+import {Hono} from 'hono';
+import {getCookie, setCookie, deleteCookie} from 'hono/cookie';
+import type {Entry, Inbox, Profile} from '../shared/types';
+import {parseReceipt} from '../shared/receipt';
+import {validRecord, ID_PATTERN} from '../shared/validate';
+import {dateKey, isDateKey} from '../shared/dates';
+import {
+  type AppContext, type AppEnv, type UserRow, HttpError, checkName, checkPassword, clientIp, hashPassword, inviteCode,
+  normalizeEmail, now, randomToken, rateLimit, readJson, safeEqual, seconds, sha256, verifyPassword,
+} from './lib';
+import {applyMutations, checkMutations, createBookStatements, pull} from './data';
+import {MAX_PHOTO_BYTES, deletePhoto, loadPhoto, photoVariant, storePhoto} from './photos';
+
+const SESSION_DAYS = 400;
+const QUICK_LINK_DAYS = 7;
+const app = new Hono<AppEnv>().basePath('/api');
+
+const cookieName = (c: AppContext) => new URL(c.req.url).protocol === 'https:' ? '__Host-sid' : 'sid';
+const profile = (user: UserRow): Profile => ({id: user.id, name: user.name, email: user.email, avatar: user.avatar, bookId: user.book_id});
+
+app.onError((error, c) => {
+  if (error instanceof HttpError) return c.json({error: error.message}, error.status as 400);
+  console.error('api error', c.req.method, c.req.path, error);
+  return c.json({error: 'Máy chủ đang gặp sự cố. Hãy thử lại.'}, 500);
+});
+app.use('*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', c.res.headers.get('Cache-Control') || 'no-store');
+  c.header('X-Content-Type-Options', 'nosniff');
+});
+
+async function startSession(c: AppContext, userId: string) {
+  const token = randomToken();
+  await c.env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+    .bind(await sha256(token), userId, seconds() + SESSION_DAYS * 86400).run();
+  setCookie(c, cookieName(c), token, {
+    path: '/', httpOnly: true, sameSite: 'Lax', secure: cookieName(c).startsWith('__Host-'), maxAge: SESSION_DAYS * 86400,
+  });
+}
+
+async function currentUser(c: AppContext): Promise<UserRow | null> {
+  const token = getCookie(c, cookieName(c));
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  return c.env.DB.prepare(`SELECT users.id, email, name, avatar, book_id FROM sessions JOIN users ON users.id = sessions.user_id
+    WHERE token_hash = ? AND expires_at > ?`).bind(await sha256(token), seconds()).first<UserRow>();
+}
+
+// Cookie-authenticated writes must come from this origin.
+function sameOrigin(c: AppContext) {
+  if (['GET', 'HEAD'].includes(c.req.method)) return;
+  if (c.req.header('origin') !== new URL(c.req.url).origin) throw new HttpError(403, 'Yêu cầu bị từ chối.');
+}
+
+const auth = async (c: AppContext, next: () => Promise<void>) => {
+  sameOrigin(c);
+  const user = await currentUser(c);
+  if (!user) throw new HttpError(401, 'Phiên đăng nhập đã hết. Hãy đăng nhập lại.');
+  c.set('user', user);
+  await next();
+};
+
+// ---------- Accounts ----------
+app.post('/auth/signup', async c => {
+  sameOrigin(c);
+  const body = await readJson(c);
+  const name = checkName(body.name);
+  const email = normalizeEmail(body.email);
+  const password = checkPassword(body.password, true);
+  const invite = typeof body.invite === 'string' ? body.invite.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  await rateLimit(c.env.DB, `signup|${clientIp(c)}`, 10, 3600);
+  // When the server sets SIGNUP_CODE, new accounts need it or a valid invite from an existing user's QR code.
+  const signupCode = (c.env.SIGNUP_CODE || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (signupCode && !(invite && safeEqual(invite, signupCode))) {
+    if (!invite) throw new HttpError(403, 'Cần mã mời để tạo tài khoản. Hãy quét mã QR từ người giới thiệu.');
+    const referrer = await c.env.DB.prepare('SELECT id FROM books WHERE invite_code = ? AND invite_expires_at > ?')
+      .bind(invite, now()).first<{id: string}>();
+    if (!referrer) throw new HttpError(400, 'Mã mời không đúng hoặc đã hết hạn.');
+  }
+  if (await c.env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first()) {
+    throw new HttpError(409, 'Email này đã có tài khoản. Hãy đăng nhập.');
+  }
+  const userId = crypto.randomUUID();
+  const bookId = crypto.randomUUID();
+  const statements: D1PreparedStatement[] = [...createBookStatements(c.env.DB, bookId, userId, name)];
+  statements.push(c.env.DB.prepare('INSERT INTO users (id, email, name, password_hash, book_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(userId, email, name, await hashPassword(password), bookId, now()));
+  await c.env.DB.batch(statements);
+  await startSession(c, userId);
+  return c.json({user: {id: userId, name, email, avatar: null, bookId} satisfies Profile});
+});
+
+app.post('/auth/signin', async c => {
+  sameOrigin(c);
+  const body = await readJson(c);
+  const email = normalizeEmail(body.email);
+  const password = checkPassword(body.password, false);
+  await rateLimit(c.env.DB, `signin|${clientIp(c)}`, 30, 900);
+  await rateLimit(c.env.DB, `signin|${email}`, 10, 900);
+  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, password_hash FROM users WHERE email = ?')
+    .bind(email).first<UserRow & {password_hash: string}>();
+  if (!await verifyPassword(password, user?.password_hash) || !user) throw new HttpError(401, 'Email hoặc mật khẩu chưa đúng.');
+  await startSession(c, user.id);
+  return c.json({user: profile(user)});
+});
+
+app.post('/auth/signout', async c => {
+  sameOrigin(c);
+  const token = getCookie(c, cookieName(c));
+  if (token) await c.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+  deleteCookie(c, cookieName(c), {path: '/', secure: cookieName(c).startsWith('__Host-')});
+  return c.json({ok: true});
+});
+
+app.get('/me', async c => {
+  const user = await currentUser(c);
+  return c.json({user: user ? profile(user) : null});
+});
+
+app.patch('/me', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson(c, 200_000);
+  const name = body.name === undefined ? user.name : checkName(body.name);
+  let avatar = user.avatar;
+  if (body.avatar === null) avatar = null;
+  else if (body.avatar !== undefined) {
+    if (typeof body.avatar !== 'string' || body.avatar.length > 120_000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.avatar)) {
+      throw new HttpError(400, 'Ảnh đại diện không hợp lệ.');
+    }
+    avatar = body.avatar;
+  }
+  await c.env.DB.prepare('UPDATE users SET name = ?, avatar = ? WHERE id = ?').bind(name, avatar, user.id).run();
+  return c.json({user: profile({...user, name, avatar})});
+});
+
+app.post('/me/password', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson(c);
+  const row = await c.env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first<{password_hash: string}>();
+  await rateLimit(c.env.DB, `password|${user.id}`, 10, 900);
+  if (!await verifyPassword(checkPassword(body.current, false), row?.password_hash)) throw new HttpError(400, 'Mật khẩu hiện tại chưa đúng.');
+  const next = checkPassword(body.next, true);
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(next), user.id),
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ]);
+  await startSession(c, user.id);
+  return c.json({ok: true});
+});
+
+// ---------- Sync ----------
+app.get('/sync', auth, async c => {
+  const since = Number(c.req.query('since') || 0);
+  return c.json(await pull(c.env.DB, c.get('user').book_id, Number.isSafeInteger(since) ? since : 0));
+});
+
+app.post('/sync', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson<{mutations?: unknown}>(c, 4_000_000);
+  const mutations = checkMutations(body.mutations);
+  const version = await applyMutations(c.env.DB, user.book_id, user.id, mutations);
+  return c.json({version});
+});
+
+// ---------- Photos ----------
+async function readBytes(c: AppContext): Promise<Uint8Array> {
+  if (Number(c.req.header('content-length') || 0) > MAX_PHOTO_BYTES) throw new HttpError(413, 'Ảnh lớn hơn 15 MB.');
+  return new Uint8Array(await c.req.arrayBuffer());
+}
+function photoId(c: AppContext): string {
+  const id = c.req.param('id') ?? '';
+  if (!ID_PATTERN.test(id)) throw new HttpError(400, 'Mã ảnh không hợp lệ.');
+  return id;
+}
+
+app.put('/photos/:id', auth, async c => {
+  await storePhoto(c.env, c.get('user').book_id, photoId(c), photoVariant(c.req.query('v')), await readBytes(c), c.req.header('content-type'));
+  return c.json({ok: true});
+});
+app.get('/photos/:id', auth, async c => {
+  const response = await loadPhoto(c.env, c.get('user').book_id, photoId(c), photoVariant(c.req.query('v')));
+  return response ?? c.json({error: 'Không tìm thấy ảnh.'}, 404);
+});
+app.delete('/photos/:id', auth, async c => {
+  await deletePhoto(c.env, c.get('user').book_id, photoId(c));
+  return c.json({ok: true});
+});
+
+// ---------- Referral invites ----------
+// Each user can share a QR code with an invite. It lets a friend create their own, separate account
+// when the server requires a signup code. Nobody joins anyone else's book.
+app.get('/invite', auth, async c => {
+  const row = await c.env.DB.prepare('SELECT invite_code, invite_expires_at FROM books WHERE id = ?')
+    .bind(c.get('user').book_id).first<{invite_code: string | null; invite_expires_at: number | null}>();
+  const active = row?.invite_code && (row.invite_expires_at ?? 0) > now();
+  return c.json({invite: active ? {code: row!.invite_code, expiresAt: row!.invite_expires_at} : null});
+});
+
+app.post('/invite', auth, async c => {
+  const expiresAt = now() + 30 * 86400_000;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = inviteCode();
+    try {
+      await c.env.DB.prepare('UPDATE books SET invite_code = ?, invite_expires_at = ? WHERE id = ?').bind(code, expiresAt, c.get('user').book_id).run();
+      return c.json({invite: {code, expiresAt}});
+    } catch { /* code collision, try another */ }
+  }
+  throw new HttpError(500, 'Không tạo được mã mời.');
+});
+
+// ---------- iOS shortcut ----------
+app.get('/shortcut', auth, async c => {
+  const row = await c.env.DB.prepare('SELECT created_at, last_used_at FROM shortcut_tokens WHERE user_id = ?')
+    .bind(c.get('user').id).first<{created_at: number; last_used_at: number | null}>();
+  return c.json({enabled: !!row, createdAt: row?.created_at ?? null, lastUsedAt: row?.last_used_at ?? null});
+});
+
+app.post('/shortcut', auth, async c => {
+  const user = c.get('user');
+  const token = randomToken(24);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM shortcut_tokens WHERE user_id = ?').bind(user.id),
+    c.env.DB.prepare('INSERT INTO shortcut_tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)').bind(await sha256(token), user.id, now()),
+  ]);
+  const origin = new URL(c.req.url).origin;
+  return c.json({token, url: `${origin}/api/quick?t=${token}`});
+});
+
+app.delete('/shortcut', auth, async c => {
+  await c.env.DB.prepare('DELETE FROM shortcut_tokens WHERE user_id = ?').bind(c.get('user').id).run();
+  return c.json({ok: true});
+});
+
+/** Called by the Shortcut: stores the screenshot, reads the text, and returns a link to classify it. */
+app.post('/quick', async c => {
+  const bearer = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const token = c.req.query('t') || bearer || '';
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)) throw new HttpError(401, 'Thiếu mã phím tắt. Hãy sao chép lại liên kết trong CashKeeper.');
+  const user = await c.env.DB.prepare(`SELECT users.id, email, name, avatar, book_id FROM shortcut_tokens
+    JOIN users ON users.id = shortcut_tokens.user_id WHERE token_hash = ?`).bind(await sha256(token)).first<UserRow>();
+  if (!user) throw new HttpError(401, 'Mã phím tắt không còn hiệu lực. Hãy tạo lại trong CashKeeper.');
+  await rateLimit(c.env.DB, `quick|${user.id}`, 120, 3600);
+
+  let text = '';
+  let photo: Uint8Array | null = null;
+  let declared = '';
+  const type = c.req.header('content-type') || '';
+  if (type.startsWith('multipart/form-data') || type.startsWith('application/x-www-form-urlencoded')) {
+    const form = await c.req.formData();
+    for (const [key, value] of form.entries()) {
+      if (typeof value === 'string') {
+        if (['text', 'ocr', 'noi_dung'].includes(key)) text += (text ? '\n' : '') + value;
+      } else if (!photo && value.size) {
+        if (value.size > MAX_PHOTO_BYTES) throw new HttpError(413, 'Ảnh lớn hơn 15 MB.');
+        photo = new Uint8Array(await value.arrayBuffer());
+        declared = value.type;
+      }
+    }
+  } else if (type.startsWith('application/json')) {
+    const body = await readJson(c, 22_000_000);
+    text = typeof body.text === 'string' ? body.text : '';
+    if (typeof body.image === 'string' && body.image) {
+      const base64 = body.image.replace(/^data:[^,]*,/, '');
+      photo = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+    }
+  } else if (type.startsWith('image/')) {
+    photo = await readBytes(c);
+    declared = type;
+  } else {
+    text = await c.req.text();
+  }
+  if (!photo && !text.trim()) throw new HttpError(400, 'Phím tắt chưa gửi ảnh hoặc chữ nào.');
+
+  const id = crypto.randomUUID();
+  let photoId: string | undefined;
+  if (photo) {
+    photoId = crypto.randomUUID();
+    await storePhoto(c.env, user.book_id, photoId, 'full', photo, declared);
+  }
+  const receipt = parseReceipt(text.slice(0, 20000));
+  const inbox: Inbox = {
+    id, photoId, text: receipt.text, amount: receipt.amount, date: receipt.date, time: receipt.time, note: receipt.note,
+    createdBy: user.id, createdAt: now(),
+  };
+  if (!photoId) delete inbox.photoId;
+  await applyMutations(c.env.DB, user.book_id, user.id, [{kind: 'inbox', id, data: inbox}]);
+  const key = randomToken();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM quick_links WHERE expires_at <= ?').bind(now()),
+    c.env.DB.prepare('INSERT INTO quick_links (id, key_hash, book_id, user_id, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, await sha256(key), user.book_id, user.id, now() + QUICK_LINK_DAYS * 86400_000),
+    c.env.DB.prepare('UPDATE shortcut_tokens SET last_used_at = ? WHERE user_id = ?').bind(now(), user.id),
+  ]);
+  const link = `${new URL(c.req.url).origin}/q/${id}#${key}`;
+  if (c.req.query('format') === 'json') return c.json({url: link, id, amount: receipt.amount, note: receipt.note});
+  return c.text(link);
+});
+
+async function quickLink(c: AppContext) {
+  const id = c.req.param('id') ?? '';
+  const key = c.req.header('x-quick-key') || '';
+  if (!ID_PATTERN.test(id) || !/^[A-Za-z0-9_-]{43}$/.test(key)) throw new HttpError(404, 'Liên kết không hợp lệ.');
+  const link = await c.env.DB.prepare('SELECT id, key_hash, book_id, user_id FROM quick_links WHERE id = ? AND expires_at > ?')
+    .bind(id, now()).first<{id: string; key_hash: string; book_id: string; user_id: string}>();
+  if (!link || !safeEqual(link.key_hash, await sha256(key))) throw new HttpError(404, 'Liên kết đã hết hạn hoặc không đúng.');
+  const record = await c.env.DB.prepare("SELECT data FROM records WHERE book_id = ? AND kind = 'inbox' AND id = ?")
+    .bind(link.book_id, id).first<{data: string | null}>();
+  const inbox = record?.data ? JSON.parse(record.data) as Inbox : null;
+  return {link, inbox};
+}
+
+app.get('/quick/:id', async c => {
+  const {link, inbox} = await quickLink(c);
+  if (!inbox) return c.json({done: true});
+  const {results} = await c.env.DB.prepare("SELECT kind, data FROM records WHERE book_id = ? AND kind IN ('wallet', 'category') AND data IS NOT NULL")
+    .bind(link.book_id).all<{kind: string; data: string}>();
+  const parse = (kind: string) => results.filter(row => row.kind === kind).map(row => JSON.parse(row.data));
+  const user = await c.env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(link.user_id).first<{name: string}>();
+  return c.json({inbox, wallets: parse('wallet'), categories: parse('category'), userName: user?.name ?? ''});
+});
+
+app.get('/quick/:id/photo', async c => {
+  const {link, inbox} = await quickLink(c);
+  if (!inbox?.photoId) return c.json({error: 'Không có ảnh.'}, 404);
+  return (await loadPhoto(c.env, link.book_id, inbox.photoId, photoVariant(c.req.query('v')))) ?? c.json({error: 'Không có ảnh.'}, 404);
+});
+
+app.put('/quick/:id/photo', async c => {
+  const {link, inbox} = await quickLink(c);
+  if (!inbox?.photoId) throw new HttpError(404, 'Không có ảnh.');
+  await storePhoto(c.env, link.book_id, inbox.photoId, photoVariant(c.req.query('v')), await readBytes(c), c.req.header('content-type'));
+  return c.json({ok: true});
+});
+
+app.post('/quick/:id', async c => {
+  const {link, inbox} = await quickLink(c);
+  if (!inbox) throw new HttpError(409, 'Giao dịch này đã được lưu.');
+  const body = await readJson(c);
+  const entry: Entry = {
+    id: inbox.id, type: body.type === 'income' ? 'income' : 'expense', amount: Number(body.amount),
+    categoryId: String(body.categoryId ?? ''), walletId: String(body.walletId ?? ''),
+    date: isDateKey(body.date) ? body.date : dateKey(), time: typeof body.time === 'string' ? body.time : '',
+    note: typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '', createdBy: link.user_id, createdAt: inbox.createdAt || now(),
+  };
+  if (inbox.photoId) entry.photoId = inbox.photoId;
+  if (!validRecord('entry', entry.id, entry)) throw new HttpError(400, 'Kiểm tra lại số tiền, danh mục và ví.');
+  const refs = await c.env.DB.prepare(`SELECT kind, data FROM records WHERE book_id = ? AND data IS NOT NULL
+    AND ((kind = 'category' AND id = ?) OR (kind = 'wallet' AND id = ?))`).bind(link.book_id, entry.categoryId, entry.walletId)
+    .all<{kind: string; data: string}>();
+  const category = refs.results.find(row => row.kind === 'category');
+  if (!category || JSON.parse(category.data).type !== entry.type || !refs.results.some(row => row.kind === 'wallet')) {
+    throw new HttpError(400, 'Danh mục hoặc ví không còn tồn tại.');
+  }
+  await applyMutations(c.env.DB, link.book_id, link.user_id, [
+    {kind: 'entry', id: entry.id, data: entry},
+    {kind: 'inbox', id: inbox.id, data: null},
+  ]);
+  await c.env.DB.prepare('DELETE FROM quick_links WHERE id = ?').bind(link.id).run();
+  return c.json({ok: true});
+});
+
+app.all('*', c => c.json({error: 'Không tìm thấy.'}, 404));
+
+export {app};
+export default {
+  fetch(request: Request, env: AppEnv['Bindings'], context: ExecutionContext) {
+    if (new URL(request.url).pathname.startsWith('/api/')) return app.fetch(request, env, context);
+    return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', {status: 404});
+  },
+} satisfies ExportedHandler<AppEnv['Bindings']>;

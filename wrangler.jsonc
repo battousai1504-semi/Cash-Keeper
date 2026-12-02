@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cashkeeper",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": {"enabled": true},
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cashkeeper",
+      // Replace with the id printed by `npx wrangler d1 create cashkeeper` before deploying.
+      "database_id": "8c2521df-a485-445d-9703-9413757d9b32",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Photos are stored in R2. Remove this block to keep photos in D1 instead (smaller limit).
+  "r2_buckets": [
+    {"binding": "PHOTOS", "bucket_name": "cashkeeper-photos"}
+  ]
+}

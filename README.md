@@ -1,57 +1,115 @@
-# Sổ Tiêu
+# CashKeeper
 
-Ứng dụng thu chi cá nhân tiếng Việt, tham khảo giao diện và các luồng của CapMoney. Thiết kế ưu tiên màn hình iPhone 11. Có thể thêm vào màn hình chính từ Safari.
+A photo-first personal expense tracker for iPhone, in Vietnamese and English. It runs on every iPhone with iOS 16.4 or later (iPhone 8 and SE up to the 16 Pro Max). You install it by scanning a QR code and adding it to the Home Screen; no App Store needed.
 
-## Mở trên iPhone
+## Features
 
-1. Mở đường dẫn bản phát hành trong Safari. Nếu được hỏi, đăng nhập bằng tài khoản ChatGPT sở hữu bản phát hành.
-2. Chạm nút **Chia sẻ** rồi chọn **Thêm vào MH chính**. Nếu có **Mở dưới dạng ứng dụng web**, bật mục đó và chạm **Thêm**.
-3. Mở **Sổ Tiêu** từ biểu tượng trên màn hình chính. Mở khi có mạng lần đầu để ứng dụng tải bộ nhận diện hóa đơn. Sau đó, sổ và bộ quét đã tải có thể chạy khi mất mạng.
+- **Home**: *Month* view (a calendar with photo thumbnails for each day) and *Day* view (week strip plus photo cards tagged with their category), wallet filter, search, photo gallery.
+- **Add a transaction**: number pad with a `000` key and quick amounts, camera or photo library. The app reads the amount, date, time and note from the photo (Vietnamese and English OCR, run on the device) and suggests a category.
+- **Quick transfer scan**: after a bank transfer, triple-tap the back of the iPhone. An iOS Shortcut takes a screenshot, reads the text and opens a page with the amount already filled in. Pick a category and save.
+- **Stats**: by month, year or all time; category donut, *Clusters* (photo bubbles per category) and trend chart; savings rate.
+- **Accounts (wallets)**: balance per wallet, default wallet, transfers between wallets and their history.
+- **Budget**: monthly and per-category limits, warnings at 80% and when over, and how much is left to spend per day.
+- **Tools**: savings goals, loans (lent and borrowed), recurring transactions (recorded automatically when due), investments.
+- **Customize**: categories with emoji or photo stickers; dark, light or system appearance; 6 accent colors.
+- **Language**: Vietnamese or English (**Profile → Language**, or the VI | EN switch on the sign-in and install screens).
+- **Gestures**: swipe left or right to move between tabs; inside a Profile sub-page, swipe from left to right to go back.
+- **Sync**: each account has its own book, synced across your own devices. The app opens and records offline and syncs when the connection returns.
+- **Data**: Excel export, JSON backup and restore. Backups from the previous version (Sổ Tiêu) can be imported, photos included.
+- **Share the app**: **Profile → Share the app** shows a QR code. Whoever scans it installs the app and creates their own separate account. The QR code carries an invite valid for 30 days, which lets them sign up when the server requires a signup code.
 
-## Tài khoản và sổ trên thiết bị
+## Tech stack
 
-- **Tạo tài khoản** bằng tên hiển thị, email và mật khẩu. **Đăng nhập** bằng email và mật khẩu đã tạo. Bản này chưa gửi email xác minh hoặc đặt lại mật khẩu.
-- Trong **Công cụ → Tài khoản**, xem email hoặc đăng xuất. Mỗi tài khoản có sổ riêng trên từng thiết bị. Đăng nhập dùng mạng. Sổ của phiên đã đăng nhập có thể mở ngoại tuyến.
-- **Tiếp tục với sổ trên máy** mở sổ khách, bao gồm dữ liệu từ phiên bản cũ. Để chuyển sổ cũ vào tài khoản, sao lưu từ sổ khách, đăng nhập rồi khôi phục. Khôi phục thay nội dung sổ đang mở.
-- Dữ liệu thu chi và ảnh ở lại trên thiết bị, kể cả khi đăng nhập. Máy chủ lưu hồ sơ tài khoản, thông tin xác thực và phiên đăng nhập. Email đăng ký và tài khoản Apple dùng hai cách xác thực độc lập.
+| Part | Technology |
+| --- | --- |
+| Client | React 19, TypeScript, Vite, PWA (vite-plugin-pwa / Workbox) |
+| On-device data | IndexedDB (`idb`) with an outbox of pending changes for offline use |
+| Server | Cloudflare Workers + Hono |
+| Database | Cloudflare D1 (SQLite), schema in `migrations/` |
+| Photos | Cloudflare R2. Without R2, photos are stored in D1 (about 1.9 MB per photo at most) |
+| OCR | Tesseract.js (Vietnamese and English) running on the device, files in `public/ocr/` |
+| Translations | `src/i18n.ts`; the Vietnamese text is the key and `src/i18n-en.ts` holds the English text |
 
-## Dùng sổ
+Main folders:
 
-- **Quét biên lai** mở camera hoặc ảnh trong thư viện. Sổ thử điền tổng tiền, ngày, giờ và nội dung. Kiểm tra các trường, chọn ví và danh mục rồi lưu. Có thể dán chữ đã sao chép từ Live Text nếu cần.
-- **Sổ thu chi** cho xem ngày/tháng và tìm kiếm. Nút **Ảnh giao dịch** mở thư viện ảnh của tháng. Tab **Lịch** hiện ảnh thu nhỏ theo ngày.
-- **Ví** quản lý số dư ban đầu, thu chi và chuyển tiền nội bộ. Chuyển tiền nội bộ chỉ cập nhật số dư hai ví.
-- **Ngân sách** có hạn mức tháng hoặc danh mục, cảnh báo trong ứng dụng và chi tiêu còn lại mỗi ngày.
-- **Công cụ** có chia bill, tiết kiệm, vay nợ, lịch định kỳ, chuyến đi và sổ đầu tư nhập tay. Giao dịch định kỳ được ghi bù khi mở lại ứng dụng.
-- **Công cụ → Xuất Excel** tải giao dịch và chuyển ví. **Sao lưu** tạo tệp JSON có cả ảnh. **Khôi phục** thay dữ liệu hiện tại bằng tệp sao lưu đã chọn.
+- `shared/`: types, record validation, receipt parser, recurring transactions (used by both client and server)
+- `worker/`: API (`/api/auth`, `/api/sync`, `/api/photos`, `/api/invite`, `/api/shortcut`, `/api/quick`)
+- `src/`: user interface (`screens/`, `sheets/`, `tools/`, `components/`, `store/`)
+- `test/`: API, receipt parser and translation coverage tests (`npm test`)
 
-Giao dịch và ảnh nằm trong bộ nhớ của ứng dụng trên thiết bị. Trình duyệt, máy tính và biểu tượng Sổ Tiêu trên iPhone có thể có các sổ riêng. Dùng tệp sao lưu để chuyển sổ giữa các thiết bị. Giữ bản sao lưu trước khi xóa dữ liệu Safari hoặc gỡ ứng dụng.
+## Run locally
 
-Bản này là ứng dụng web cài qua Safari. Widget iOS, chụp nhanh từ màn hình khóa, tự nhập giao dịch ngân hàng và ví chung đồng bộ giữa nhiều người hiện chưa có.
-
-## Mở dự án trong VS Code
-
-Mở thư mục chứa tệp này. Dùng Node.js 22.18 trở lên. Trong terminal của VS Code, chạy:
+Requires Node.js 22.13 or later.
 
 ```sh
-npm start
+npm install
+npm run db:migrate:local   # create the local D1 database (once)
+npm run dev                # open http://localhost:5173
 ```
 
-Mở `http://localhost:4173/`. Máy chủ thử chỉ nghe trên máy tính này. Tài khoản thử được lưu trong `.local/accounts.sqlite`. Để thử cài đặt trên iPhone, dùng bản HTTPS.
+To try it on an iPhone on the same Wi‑Fi, open `http://<computer IP>:5173` in Safari. Offline mode does not work over plain http; the deployed HTTPS version has every feature.
 
-Chạy `npm test` để kiểm tra API, phiên và xác minh mã Apple bằng bộ kiểm thử giả lập. `npm run build` tạo giao diện trong `dist/client/` và máy chủ đăng nhập trong `dist/server/`. Bản HTTPS dùng Cloudflare Workers với D1, binding `DB` và các thay đổi cơ sở dữ liệu trong `drizzle/`. Cấu hình phát hành phải dùng ID D1 của môi trường đó. Thông tin nguồn và giấy phép bộ OCR nằm trong `ocr-assets/`.
+Other commands: `npm test`, `npm run typecheck`, `npm run build`, `npm run preview` (serve the production build).
 
-## Kích hoạt Đăng nhập với Apple
+When you add or change user-facing text, wrap it in `t('…')` and add the English line to `src/i18n-en.ts`. `npm test` fails if a translation is missing.
 
-1. Trong Apple Developer, bật **Sign in with Apple** cho App ID chính, tạo **Services ID** cho web rồi liên kết với App ID đó.
-2. Đăng ký tên miền HTTPS của bản phát hành và URL quay về chính xác, ví dụ `https://ten-mien-cua-ban/`. Apple dùng URL này khi khởi tạo cửa sổ đăng nhập.
-3. Tạo khóa **Sign in with Apple** trong Apple Developer. Trong cấu hình bí mật trên máy chủ, điền `APPLE_CLIENT_ID` bằng Services ID, `APPLE_TEAM_ID` bằng Team ID, `APPLE_KEY_ID` bằng Key ID, `APPLE_PRIVATE_KEY` bằng nội dung tệp `.p8` và `APPLE_REDIRECT_URI` bằng URL quay về. Giữ khóa trong trình quản lý bí mật của máy chủ.
-4. Mở bản HTTPS bằng Safari, thử nút **Đăng nhập với Apple**, rồi thử lại sau khi đăng xuất. Apple yêu cầu tên miền HTTPS đã đăng ký, nên nút này chưa hoạt động trên localhost.
+## Deploy to Cloudflare (free tier)
 
-[Hướng dẫn cấu hình web của Apple](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/)
+1. Create an account at [dash.cloudflare.com](https://dash.cloudflare.com), then run `npx wrangler login`.
+2. Create the database:
+   ```sh
+   npx wrangler d1 create cashkeeper
+   ```
+   Copy the printed `database_id` into `wrangler.jsonc`.
+3. Create the R2 photo bucket (enable R2 in the Cloudflare dashboard first; the free tier includes 10 GB):
+   ```sh
+   npx wrangler r2 bucket create cashkeeper-photos
+   ```
+   To skip R2, remove the `r2_buckets` block from `wrangler.jsonc`; photos are then stored in D1.
+4. (Recommended) Set a signup code so that strangers who find the link cannot create accounts:
+   ```sh
+   npx wrangler secret put SIGNUP_CODE
+   ```
+   The first user enters this code in the *Invite code* field when signing up. Everyone else signs up through a QR code from **Profile → Share the app**.
+5. Deploy:
+   ```sh
+   npm run deploy
+   ```
+   This builds the app, applies database migrations and publishes it at `https://cashkeeper.<your-subdomain>.workers.dev`.
 
-## Đối chiếu CapMoney
+## Install on iPhone with a QR code
 
-- [App Store Việt Nam, CapMoney của Lam Le](https://apps.apple.com/vn/app/capmoney-money-tracker/id6757230737)
-- [Trang tính năng của tác giả](https://bigdog156.github.io/)
-- [Luồng quét nhanh chuyển khoản](https://bigdog156.github.io/guide-quet-nhanh-chuyen-khoan.html)
-- [Ảnh lịch tháng](https://cdn.j2team.dev/products/screenshots/zLMiUXDx3whoKclZVyftOhYFDZBptvET1zhSS89S.png) và [ảnh ngân sách](https://cdn.j2team.dev/products/screenshots/OBt22rMYWB5fzuRUtRl0VTi84JXHoiZZQqyc9oJe.png)
+1. Open the HTTPS link on a computer; the page shows a QR code. Open the **Camera** on the iPhone and scan it.
+2. Safari opens the **Install CashKeeper** page. It detects the iOS version and walks through the steps: **Share** (iOS 26: **•••** → **Share**) → **Add to Home Screen** → turn on **Open as Web App** → **Add**.
+3. Open **CashKeeper** from the Home Screen and sign up. If the server has a `SIGNUP_CODE`, enter it in the *Invite code* field.
+4. Share with friends: **Profile → Share the app**. They scan the QR code on your screen. The invite code is shown on the install page and filled in at sign-up; if it is missing, tap **Paste** in the *Invite code* field. Everyone gets their own book.
+
+If someone opens the link inside Zalo, Messenger or Facebook, the page explains how to reopen it in Safari, because the browsers inside those apps cannot install web apps.
+
+## Quick transfer scan shortcut
+
+The full guide is in the app: **Profile → Quick transfer scan**. In short:
+
+1. In the app, create your private shortcut link (one per person; do not share it).
+2. In the **Shortcuts** app, create a shortcut named **CashKeeper quick scan** with 4 actions:
+   - Take Screenshot
+   - Extract Text from Image
+   - Get Contents of URL: paste the link; method `POST`; request body *Form* with a file field `photo` = Screenshot and a text field `text` = Text
+   - Open URLs
+3. **Settings → Accessibility → Touch → Back Tap → Triple Tap** → choose the shortcut.
+
+The classify page opens in Safari through a one-time link, so you do not need to sign in to Safari. If you close it before saving, the screenshot waits under **To classify** on the app's home screen.
+
+## Limits of the web version
+
+These are iOS restrictions for web apps:
+
+- No Home Screen widgets.
+- A shortcut cannot open the Home Screen app directly; iOS only lets it open Safari, so classification happens on a Safari page.
+- No reading of bank balance notifications.
+
+A native iOS app would remove these limits.
+
+## OCR licenses
+
+Tesseract.js and the Vietnamese and English language data are listed with their licenses in `public/ocr/`.
