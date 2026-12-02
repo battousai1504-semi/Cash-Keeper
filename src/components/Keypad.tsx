@@ -6,7 +6,9 @@ import {t} from '../i18n';
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'del'];
 
 /** Number pad for entering VND amounts, with a quick "000" key like banking apps. */
-export function Keypad({value, onChange, onDone}: {value: number; onChange: (value: number) => void; onDone?: () => void}) {
+export function Keypad({value, onChange, onDone, doneLabel, quick = true}: {
+  value: number; onChange: (value: number) => void; onDone?: () => void; doneLabel?: string; quick?: boolean;
+}) {
   // Keep the latest value locally so quick taps never build on a stale render.
   const latest = useRef(value);
   latest.current = value;
@@ -22,11 +24,11 @@ export function Keypad({value, onChange, onDone}: {value: number; onChange: (val
   };
   return (
     <div className="keypad" onPointerDown={event => event.preventDefault()}>
-      <div className="keypad-quick">
+      {quick && <div className="keypad-quick">
         {[20000, 50000, 100000, 200000, 500000].map(amount => (
           <button key={amount} type="button" onClick={() => set(amount)}>{amount / 1000}K</button>
         ))}
-      </div>
+      </div>}
       <div className="keypad-grid">
         {KEYS.map(key => (
           <button key={key} type="button" className={key === 'del' ? 'key-del' : ''} aria-label={key === 'del' ? t('Xóa số') : key}
@@ -36,7 +38,7 @@ export function Keypad({value, onChange, onDone}: {value: number; onChange: (val
           </button>
         ))}
       </div>
-      {onDone && <button type="button" className="keypad-done" onClick={onDone}>{t('Xong')}</button>}
+      {onDone && <button type="button" className="keypad-done" onClick={onDone}>{doneLabel ?? t('Xong')}</button>}
     </div>
   );
 }

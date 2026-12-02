@@ -14,6 +14,7 @@ export interface UserRow {
   name: string;
   avatar: string | null;
   book_id: string;
+  recovery_hash?: string | null;
 }
 
 export type AppEnv = {Bindings: Bindings; Variables: {user: UserRow}};
@@ -116,6 +117,21 @@ export async function rateLimit(db: D1Database, key: string, max: number, window
 
 export function clientIp(c: AppContext): string {
   return c.req.header('cf-connecting-ip') || 'local';
+}
+
+/** 16 characters from an unambiguous alphabet, shown as XXXX-XXXX-XXXX-XXXX (about 79 bits). */
+export function recoveryCode(): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const chars: string[] = [];
+  while (chars.length < 16) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(32))) {
+      if (byte < 248 && chars.length < 16) chars.push(alphabet[byte % 31]);
+    }
+  }
+  return chars.join('').replace(/(.{4})(?=.)/g, '$1-');
+}
+export function normalizeRecovery(value: unknown): string {
+  return String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';

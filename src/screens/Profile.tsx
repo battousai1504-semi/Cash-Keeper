@@ -1,7 +1,7 @@
 import {useEffect, useState, type ReactNode} from 'react';
 import {
   ChevronLeft, ChevronRight, Cloud, CloudOff, Download, FileSpreadsheet, HandCoins, KeyRound, Languages, LogOut, Palette, PiggyBank,
-  QrCode, Repeat, Tags, TrendingUp, Zap, Camera,
+  QrCode, Repeat, ShieldAlert, Tags, TrendingUp, Zap, Camera,
 } from 'lucide-react';
 import {InviteQrSheet} from '../sheets/InviteQrSheet';
 import {useStore} from '../store/hooks';
@@ -109,6 +109,14 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
           {store.status === 'offline' || !online ? <CloudOff size={15} /> : <Cloud size={15} />} {syncText}
         </button>
       </section>
+
+      {!session.user.hasRecovery && (
+        <button type="button" className="recovery-banner" onClick={() => setPage('account')}>
+          <ShieldAlert size={22} />
+          <span><strong>{t('Tạo mã khôi phục')}</strong><small>{t('Để lấy lại tài khoản nếu quên mật khẩu.')}</small></span>
+          <ChevronRight size={18} />
+        </button>
+      )}
 
       <div className="settings-group">
         <Row icon={<Zap size={18} />} color="#FF9F0A" title={t('Quét nhanh chuyển khoản')} onClick={() => setPage('shortcut')} />

@@ -1,11 +1,12 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {Camera, ImagePlus, Plus, RefreshCw, ScanText, Trash2, X} from 'lucide-react';
-import type {Entry, EntryType} from '../../shared/types';
+import type {Category, Entry, EntryType} from '../../shared/types';
 import {dateKey, timeKey} from '../../shared/dates';
 import {money, formatNumber} from '../../shared/money';
 import {suggestCategoryName, fold} from '../../shared/receipt';
-import {useStore, sortedCategories, sortedWallets, defaultWallet, uid} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {useStore, sortedCategories, sortedWallets, defaultWallet, rankCategories, uid} from '../store/hooks';
+import type {Store} from '../store/store';
+import {SheetHeader, useChanged, useCloseSheet, useDiscardGuard, useRequestClose, useSheets} from '../components/Sheet';
 import {CategoryIcon, Segmented, WalletChips, useConfirm, useToast} from '../components/ui';
 import {Keypad} from '../components/Keypad';
 import {Photo} from '../components/Photo';
@@ -22,9 +23,21 @@ export interface EntrySheetProps {
   start?: 'camera' | 'library';
 }
 
+/** Category whose name matches words in a note or receipt ("grab" → Transport). */
+function guessFromText(categories: Category[], text: string): Category | undefined {
+  const hints = suggestCategoryName(text);
+  return hints.length ? categories.find(category => hints.some(hint => fold(category.name).includes(fold(hint)))) : undefined;
+}
+
+function initialCategory(store: Store, type: EntryType, note: string): string {
+  const ranked = rankCategories(store, type);
+  return (note && guessFromText(ranked, note) || ranked[0])?.id ?? '';
+}
+
 export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheetProps) {
   const store = useStore();
   const close = useCloseSheet();
+  const cancel = useRequestClose();
   const sheets = useSheets();
   const toast = useToast();
   const confirm = useConfirm();
@@ -34,7 +47,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
 
   const [type, setType] = useState<EntryType>(existing?.type ?? 'expense');
   const [amount, setAmount] = useState(existing?.amount ?? inbox?.amount ?? 0);
-  const [categoryId, setCategoryId] = useState(existing?.categoryId ?? '');
+  const [categoryId, setCategoryId] = useState(() => existing?.categoryId ?? initialCategory(store, 'expense', inbox?.note ?? ''));
   const [wallet, setWallet] = useState(existing?.walletId ?? walletId ?? defaultWallet(store)?.id ?? '');
   const [day, setDay] = useState(existing?.date ?? (inbox?.date || date || dateKey()));
   const [time, setTime] = useState(existing?.time ?? (inbox?.time || (date && date !== dateKey() ? '' : timeKey())));
@@ -46,18 +59,30 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
   const [saving, setSaving] = useState(false);
   const touched = useRef({category: !!existing, amount: !!existing || !!inbox?.amount, note: !!existing, date: !!existing});
 
+  // Most likely categories first, for the strip above the keypad.
+  const ranked = useMemo(() => rankCategories(store, type),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store.revision, type]);
   const categories = sortedCategories(store, type);
   const wallets = sortedWallets(store);
 
-  // Keep a valid category for the chosen type, guessing from the note when possible.
+  // Ask before throwing away a new transaction or unsaved edits. Inbox items stay in the inbox anyway.
+  const editedExisting = useChanged([type, amount, categoryId, wallet, day, time, note, photoId, !!newPhoto]);
+  const dirty = !saving && (existing ? editedExisting : !inbox && (amount > 0 || note.trim() !== '' || !!newPhoto));
+  useDiscardGuard(dirty);
+
+  // Switching between expense and income picks the most likely category of the new type.
   useEffect(() => {
     if (categories.some(category => category.id === categoryId)) return;
-    const hints = suggestCategoryName(note);
-    const guess = categories.find(category => hints.includes(fold(category.name)) || hints.some(hint => fold(category.name).includes(fold(hint))));
-    setCategoryId(guess?.id ?? categories[0]?.id ?? '');
-  }, [type, categories, categoryId, note]);
+    setCategoryId((note && guessFromText(ranked, note) || ranked[0])?.id ?? '');
+  }, [categories, categoryId, note, ranked]);
 
   useEffect(() => () => { if (newPhoto) URL.revokeObjectURL(newPhoto.url); }, [newPhoto]);
+
+  const pickCategory = (id: string) => {
+    touched.current.category = true;
+    setCategoryId(id);
+  };
 
   const runScan = async (image: Blob) => {
     setScan({progress: 0, message: t('Đang đọc số tiền…')});
@@ -68,8 +93,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
       if (result.time && !touched.current.date) setTime(result.time);
       if (result.note && !touched.current.note) setNote(result.note);
       if (result.note && !touched.current.category) {
-        const hints = suggestCategoryName(result.note);
-        const guess = categories.find(category => hints.some(hint => fold(category.name).includes(fold(hint))));
+        const guess = guessFromText(categories, result.note);
         if (guess) setCategoryId(guess.id);
       }
       setScan(result.amount ? null : {progress: 1, message: t('Chưa thấy số tiền. Nhập tay giúp mình nhé.')});
@@ -155,21 +179,21 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
 
   const preview = newPhoto?.url ?? store.photoUrl(photoId, 'thumb');
   const title = existing ? t('Sửa giao dịch') : inbox ? t('Phân loại ảnh') : type === 'income' ? t('Khoản thu mới') : t('Khoản chi mới');
-  const amountColor = useMemo(() => type === 'income' ? 'income' : 'expense', [type]);
+  const addCategory = () => sheets.open(<CategoryEditor type={type} onSaved={pickCategory} />, {full: true});
 
   return (
     <div className="editor">
       <SheetHeader
         title={title}
-        left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+        left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save} disabled={saving}>{t('Lưu')}</button>}
       />
       <div className="sheet-body editor-body" onClick={event => {
-        if (!(event.target as HTMLElement).closest('.amount-display, .keypad')) setKeypad(false);
+        if (!(event.target as HTMLElement).closest('.amount-display')) setKeypad(false);
       }}>
         <Segmented value={type} onChange={setType} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
 
-        <button type="button" className={`amount-display ${amountColor} ${keypad ? 'editing' : ''}`} onClick={() => setKeypad(true)}>
+        <button type="button" className={`amount-display ${type === 'income' ? 'income' : 'expense'} ${keypad ? 'editing' : ''}`} onClick={() => setKeypad(true)}>
           <span className="amount-sign">{type === 'income' ? '+' : '−'}</span>
           <span className="amount-value" style={{'--len': formatNumber(amount).length} as React.CSSProperties}>{formatNumber(amount)}</span>
           <span className="amount-unit">{t('đ')}</span>
@@ -192,25 +216,30 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
               </div>
             </div>
           ) : (
-            <div className="photo-pick">
-              <button type="button" onClick={() => choosePhoto('camera')}><Camera size={22} /> {t('Chụp ảnh')}</button>
-              <button type="button" onClick={() => choosePhoto('library')}><ImagePlus size={22} /> {t('Thư viện')}</button>
+            <div className="photo-pick compact">
+              <button type="button" onClick={() => choosePhoto('camera')}><Camera size={19} /> {t('Chụp ảnh')}</button>
+              <button type="button" onClick={() => choosePhoto('library')}><ImagePlus size={19} /> {t('Thư viện')}</button>
             </div>
           )}
         </div>
+
+        <label className="field">
+          <span className="field-label">{t('Ghi chú')}</span>
+          <input value={note} maxLength={300} placeholder={t('VD: Ăn trưa với team')} enterKeyHint="done"
+            onFocus={() => setKeypad(false)} onChange={event => { touched.current.note = true; setNote(event.target.value); }} />
+        </label>
 
         <section className="editor-section">
           <h3>{t('Danh mục')}</h3>
           <div className="category-grid">
             {categories.map(category => (
               <button key={category.id} type="button" className={`category-cell ${category.id === categoryId ? 'selected' : ''}`}
-                style={{'--c': category.color} as React.CSSProperties}
-                onClick={() => { touched.current.category = true; setCategoryId(category.id); }}>
+                style={{'--c': category.color} as React.CSSProperties} onClick={() => pickCategory(category.id)}>
                 <CategoryIcon category={category} size={46} photoUrl={store.photoUrl(category.stickerPhotoId)} />
                 <span>{category.name}</span>
               </button>
             ))}
-            <button type="button" className="category-cell add" onClick={() => sheets.open(<CategoryEditor type={type} onSaved={id => setCategoryId(id)} />, {full: true})}>
+            <button type="button" className="category-cell add" onClick={addCategory}>
               <span className="category-icon dashed" style={{width: 46, height: 46}}><Plus size={22} /></span>
               <span>{t('Thêm')}</span>
             </button>
@@ -232,18 +261,34 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
             <input type="time" value={time} onChange={event => { touched.current.date = true; setTime(event.target.value); }} />
           </label>
         </div>
-        <label className="field">
-          <span className="field-label">{t('Ghi chú')}</span>
-          <input value={note} maxLength={300} placeholder={t('VD: Ăn trưa với team')} enterKeyHint="done"
-            onFocus={() => setKeypad(false)} onChange={event => { touched.current.note = true; setNote(event.target.value); }} />
-        </label>
 
         {existing && (
           <button type="button" className="danger-row" onClick={remove}><Trash2 size={18} /> {t('Xóa giao dịch')}</button>
         )}
-        <div className="keypad-spacer" style={{height: keypad ? 330 : 24}} />
+        <div className="keypad-spacer" style={{height: keypad ? 'var(--dock-space, 380px)' : 24}} />
       </div>
-      {keypad && <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={() => setKeypad(false)} />}
+
+      {keypad && (
+        // Amount, category and Save stay within thumb reach: type, tap a category, save.
+        <div className="entry-dock">
+          <div className="category-strip" role="listbox" aria-label={t('Danh mục')}>
+            {ranked.map(category => (
+              <button key={category.id} type="button" role="option" aria-selected={category.id === categoryId}
+                className={`strip-cell ${category.id === categoryId ? 'selected' : ''}`} style={{'--c': category.color} as React.CSSProperties}
+                onClick={() => pickCategory(category.id)}>
+                <CategoryIcon category={category} size={38} photoUrl={store.photoUrl(category.stickerPhotoId)} />
+                <span>{category.name}</span>
+              </button>
+            ))}
+            <button type="button" className="strip-cell add" onClick={addCategory}>
+              <span className="category-icon dashed" style={{width: 38, height: 38}}><Plus size={18} /></span>
+              <span>{t('Thêm')}</span>
+            </button>
+          </div>
+          <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={save}
+            doneLabel={amount ? t('Lưu {amount}', {amount: money(amount)}) : t('Lưu')} />
+        </div>
+      )}
     </div>
   );
 }

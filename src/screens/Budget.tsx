@@ -5,7 +5,7 @@ import {dateKey, daysInMonth, shiftMonth} from '../../shared/dates';
 import {monthLabel} from '../lib/format';
 import {money, formatNumber} from '../../shared/money';
 import {budgetFor, categoryBudgets, filterEntries, sortedCategories, uid, useStore} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {CategoryIcon, Empty, useConfirm, useToast} from '../components/ui';
 import {Keypad} from '../components/Keypad';
 import {SearchSheet} from '../sheets/Browse';
@@ -124,6 +124,8 @@ export function BudgetEditor({month, budgetId, forCategory}: {month: string; bud
   const [categoryId, setCategoryId] = useState(current?.categoryId ?? (forCategory ? categories[0]?.id ?? '' : ''));
   const [amount, setAmount] = useState(current?.amount ?? 0);
 
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([categoryId, amount]));
   const save = async () => {
     if (!amount) return toast(t('Nhập hạn mức.'), 'error');
     // Editing in a later month creates a new budget from that month on, so earlier months keep their own limit.
@@ -142,7 +144,7 @@ export function BudgetEditor({month, budgetId, forCategory}: {month: string; bud
   return (
     <div className="editor">
       <SheetHeader title={forCategory ? t('Hạn mức danh mục') : t('Ngân sách tháng')} subtitle={t('Áp dụng từ {month}', {month: monthLabel(month)})}
-        left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>} right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
+        left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>} right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body editor-body">
         <div className="amount-display accent editing"><span className="amount-value" style={{'--len': formatNumber(amount).length} as React.CSSProperties}>{formatNumber(amount)}</span><span className="amount-unit">{t('đ')}</span><span className="caret" /></div>
         {forCategory && (

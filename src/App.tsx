@@ -4,7 +4,7 @@ import type {Profile as ProfileType} from '../shared/types';
 import {dateKey} from '../shared/dates';
 import {api, ApiError} from './lib/api';
 import {Store} from './store/store';
-import {StoreContext} from './store/hooks';
+import {StoreContext, useStore} from './store/hooks';
 import {SessionContext, cacheProfile, cachedProfile, type Session} from './session';
 import {SheetProvider, useSheets} from './components/Sheet';
 import {ToastProvider} from './components/ui';
@@ -116,7 +116,21 @@ const TABS: [Tab, string, typeof House][] = [
 ];
 
 function Shell({store}: {store: Store}) {
+  useStore();
   const sheets = useSheets();
+  // The add button slides away while scrolling down so it never covers calendar days, and returns on scroll up.
+  const [fabHidden, setFabHidden] = useState(false);
+  useEffect(() => {
+    let last = scrollY;
+    const onScroll = () => {
+      const y = scrollY;
+      if (y > last + 6 && y > 40) setFabHidden(true);
+      else if (y < last - 6 || y <= 40) setFabHidden(false);
+      last = y;
+    };
+    addEventListener('scroll', onScroll, {passive: true});
+    return () => removeEventListener('scroll', onScroll);
+  }, []);
   const [tab, setTab] = useState<Tab>('home');
   const today = dateKey();
   const [home, setHome] = useState<HomeState>({mode: 'month', day: today, walletId: '', monthView: 'calendar'});
@@ -239,15 +253,17 @@ function Shell({store}: {store: Store}) {
     <div className="app">
       <main className="content" ref={mainRef}>
         <div key={`${tab}/${profilePage}`} ref={slotRef} className="screen-slot">
-          {tab === 'home' && <Home state={home} setState={next => setHome(current => ({...current, ...next}))} openProfile={() => select('profile')} />}
-          {tab === 'stats' && <Stats state={stats} setState={next => setStats(current => ({...current, ...next}))} />}
-          {tab === 'accounts' && <Accounts />}
-          {tab === 'budget' && <Budget month={budgetMonth} setMonth={setBudgetMonth} />}
-          {tab === 'profile' && <Profile page={profilePage} setPage={openPage} />}
+          {!store.loaded && tab !== 'profile' ? <LoadingScreen store={store} /> : <>
+            {tab === 'home' && <Home state={home} setState={next => setHome(current => ({...current, ...next}))} openProfile={() => select('profile')} />}
+            {tab === 'stats' && <Stats state={stats} setState={next => setStats(current => ({...current, ...next}))} />}
+            {tab === 'accounts' && <Accounts />}
+            {tab === 'budget' && <Budget month={budgetMonth} setMonth={setBudgetMonth} />}
+            {tab === 'profile' && <Profile page={profilePage} setPage={openPage} />}
+          </>}
         </div>
       </main>
       {(tab === 'home' || tab === 'stats') && (
-        <button type="button" className="fab" aria-label={t('Thêm giao dịch')} onClick={add}><Plus size={30} strokeWidth={2.6} /></button>
+        <button type="button" className={`fab ${fabHidden ? 'away' : ''}`} aria-label={t('Thêm giao dịch')} onClick={add}><Plus size={30} strokeWidth={2.6} /></button>
       )}
       <nav className="tabbar" aria-label={t('Điều hướng')}>
         {TABS.map(([key, label, Icon]) => (
@@ -257,6 +273,22 @@ function Shell({store}: {store: Store}) {
           </button>
         ))}
       </nav>
+    </div>
+  );
+}
+
+/** Shown on a device that has not received the book yet, so an empty ledger never flashes. */
+function LoadingScreen({store}: {store: Store}) {
+  const failed = store.status === 'offline' || store.status === 'error';
+  return (
+    <div className="screen loading-screen" aria-busy={!failed}>
+      <div className="skeleton-row"><span className="skeleton circle" /><span className="skeleton line" /></div>
+      <div className="stat-pair"><span className="skeleton card" /><span className="skeleton card" /></div>
+      <span className="skeleton block" />
+      <p className="muted center">
+        {failed ? t('Không tải được sổ. Kiểm tra kết nối mạng rồi thử lại.') : t('Đang tải sổ của bạn…')}
+      </p>
+      {failed && <button type="button" className="btn soft" onClick={() => store.sync()}>{t('Thử lại')}</button>}
     </div>
   );
 }

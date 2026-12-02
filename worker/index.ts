@@ -6,7 +6,7 @@ import {validRecord, ID_PATTERN} from '../shared/validate';
 import {dateKey, isDateKey} from '../shared/dates';
 import {
   type AppContext, type AppEnv, type UserRow, HttpError, checkName, checkPassword, clientIp, hashPassword, inviteCode,
-  normalizeEmail, now, randomToken, rateLimit, readJson, safeEqual, seconds, sha256, verifyPassword,
+  normalizeEmail, normalizeRecovery, now, randomToken, rateLimit, readJson, recoveryCode, safeEqual, seconds, sha256, verifyPassword,
 } from './lib';
 import {applyMutations, checkMutations, createBookStatements, pull} from './data';
 import {MAX_PHOTO_BYTES, deletePhoto, loadPhoto, photoVariant, storePhoto} from './photos';
@@ -16,7 +16,9 @@ const QUICK_LINK_DAYS = 7;
 const app = new Hono<AppEnv>().basePath('/api');
 
 const cookieName = (c: AppContext) => new URL(c.req.url).protocol === 'https:' ? '__Host-sid' : 'sid';
-const profile = (user: UserRow): Profile => ({id: user.id, name: user.name, email: user.email, avatar: user.avatar, bookId: user.book_id});
+const profile = (user: UserRow): Profile => ({
+  id: user.id, name: user.name, email: user.email, avatar: user.avatar, bookId: user.book_id, hasRecovery: !!user.recovery_hash,
+});
 
 app.onError((error, c) => {
   if (error instanceof HttpError) return c.json({error: error.message}, error.status as 400);
@@ -41,7 +43,7 @@ async function startSession(c: AppContext, userId: string) {
 async function currentUser(c: AppContext): Promise<UserRow | null> {
   const token = getCookie(c, cookieName(c));
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  return c.env.DB.prepare(`SELECT users.id, email, name, avatar, book_id FROM sessions JOIN users ON users.id = sessions.user_id
+  return c.env.DB.prepare(`SELECT users.id, email, name, avatar, book_id, recovery_hash FROM sessions JOIN users ON users.id = sessions.user_id
     WHERE token_hash = ? AND expires_at > ?`).bind(await sha256(token), seconds()).first<UserRow>();
 }
 
@@ -82,11 +84,12 @@ app.post('/auth/signup', async c => {
   const userId = crypto.randomUUID();
   const bookId = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [...createBookStatements(c.env.DB, bookId, userId, name)];
-  statements.push(c.env.DB.prepare('INSERT INTO users (id, email, name, password_hash, book_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(userId, email, name, await hashPassword(password), bookId, now()));
+  const recovery = recoveryCode();
+  statements.push(c.env.DB.prepare('INSERT INTO users (id, email, name, password_hash, book_id, created_at, recovery_hash) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(userId, email, name, await hashPassword(password), bookId, now(), await sha256(normalizeRecovery(recovery))));
   await c.env.DB.batch(statements);
   await startSession(c, userId);
-  return c.json({user: {id: userId, name, email, avatar: null, bookId} satisfies Profile});
+  return c.json({user: {id: userId, name, email, avatar: null, bookId, hasRecovery: true} satisfies Profile, recoveryCode: recovery});
 });
 
 app.post('/auth/signin', async c => {
@@ -96,11 +99,35 @@ app.post('/auth/signin', async c => {
   const password = checkPassword(body.password, false);
   await rateLimit(c.env.DB, `signin|${clientIp(c)}`, 30, 900);
   await rateLimit(c.env.DB, `signin|${email}`, 10, 900);
-  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, password_hash FROM users WHERE email = ?')
+  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, recovery_hash, password_hash FROM users WHERE email = ?')
     .bind(email).first<UserRow & {password_hash: string}>();
   if (!await verifyPassword(password, user?.password_hash) || !user) throw new HttpError(401, 'Email hoặc mật khẩu chưa đúng.');
   await startSession(c, user.id);
   return c.json({user: profile(user)});
+});
+
+/** Forgot password: the email plus the recovery code set a new password and issue a fresh code. */
+app.post('/auth/recover', async c => {
+  sameOrigin(c);
+  const body = await readJson(c);
+  const email = normalizeEmail(body.email);
+  const code = normalizeRecovery(body.code);
+  const password = checkPassword(body.password, true);
+  await rateLimit(c.env.DB, `recover|${clientIp(c)}`, 20, 3600);
+  await rateLimit(c.env.DB, `recover|${email}`, 5, 3600);
+  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, recovery_hash FROM users WHERE email = ?').bind(email).first<UserRow>();
+  const given = await sha256(code || 'none');
+  if (!user?.recovery_hash || code.length !== 16 || !safeEqual(user.recovery_hash, given)) {
+    throw new HttpError(400, 'Email hoặc mã khôi phục chưa đúng.');
+  }
+  const fresh = recoveryCode();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET password_hash = ?, recovery_hash = ? WHERE id = ?')
+      .bind(await hashPassword(password), await sha256(normalizeRecovery(fresh)), user.id),
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ]);
+  await startSession(c, user.id);
+  return c.json({user: profile({...user, recovery_hash: 'set'}), recoveryCode: fresh});
 });
 
 app.post('/auth/signout', async c => {
@@ -130,6 +157,18 @@ app.patch('/me', auth, async c => {
   }
   await c.env.DB.prepare('UPDATE users SET name = ?, avatar = ? WHERE id = ?').bind(name, avatar, user.id).run();
   return c.json({user: profile({...user, name, avatar})});
+});
+
+/** Creates a new recovery code (the old one stops working). Needs the current password. */
+app.post('/me/recovery', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson(c);
+  await rateLimit(c.env.DB, `recovery|${user.id}`, 10, 900);
+  const row = await c.env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first<{password_hash: string}>();
+  if (!await verifyPassword(checkPassword(body.password, false), row?.password_hash)) throw new HttpError(400, 'Mật khẩu hiện tại chưa đúng.');
+  const code = recoveryCode();
+  await c.env.DB.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').bind(await sha256(normalizeRecovery(code)), user.id).run();
+  return c.json({recoveryCode: code, user: profile({...user, recovery_hash: 'set'})});
 });
 
 app.post('/me/password', auth, async c => {

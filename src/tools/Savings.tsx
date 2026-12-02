@@ -5,7 +5,7 @@ import {dateKey} from '../../shared/dates';
 import {longDayLabel} from '../lib/format';
 import {money} from '../../shared/money';
 import {uid, useStore} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {Empty, Field, MoneyInput, useConfirm, useToast} from '../components/ui';
 import {STICKERS} from '../components/glyphs';
 import {t} from '../i18n';
@@ -49,6 +49,8 @@ function SavingEditor({id}: {id?: string}) {
   const [emoji, setEmoji] = useState(existing?.emoji ?? '🐷');
   const [target, setTarget] = useState(existing?.target ?? 0);
   const [due, setDue] = useState(existing?.due ?? '');
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([name, emoji, target, due]));
   const save = async () => {
     if (!name.trim() || !target) return toast(t('Nhập tên và số tiền mục tiêu.'), 'error');
     const goal: Saving = {id: existing?.id ?? uid(), name: name.trim(), emoji, target, due, deposits: existing?.deposits ?? []};
@@ -57,7 +59,7 @@ function SavingEditor({id}: {id?: string}) {
   };
   return (
     <div className="editor">
-      <SheetHeader title={existing ? t('Sửa mục tiêu') : t('Mục tiêu mới')} left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+      <SheetHeader title={existing ? t('Sửa mục tiêu') : t('Mục tiêu mới')} left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body">
         <Field label={t('Tên mục tiêu')}><input value={name} maxLength={80} placeholder={t('VD: Quỹ đi Đà Lạt')} onChange={event => setName(event.target.value)} /></Field>

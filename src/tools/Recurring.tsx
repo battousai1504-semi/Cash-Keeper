@@ -7,7 +7,7 @@ import {money} from '../../shared/money';
 const CADENCES: Record<Cadence, string> = {daily: t('Hằng ngày'), weekly: t('Hằng tuần'), monthly: t('Hằng tháng'), yearly: t('Hằng năm')};
 const CADENCE_SHORT: Record<Cadence, string> = {daily: t('Ngày'), weekly: t('Tuần'), monthly: t('Tháng'), yearly: t('Năm')};
 import {defaultWallet, sortedCategories, sortedWallets, uid, useStore} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {CategoryIcon, Empty, Field, MoneyInput, Segmented, Toggle, WalletChips, useConfirm, useToast} from '../components/ui';
 import {t} from '../i18n';
 
@@ -50,6 +50,8 @@ function RecurringEditor({id}: {id?: string}) {
   const [cadence, setCadence] = useState<Cadence>(existing?.cadence ?? 'monthly');
   const [nextDate, setNextDate] = useState(existing?.nextDate ?? dateKey());
   const [active, setActive] = useState(existing?.active ?? true);
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([name, type, amount, categoryId, walletId, cadence, nextDate, active]));
   const categories = sortedCategories(store, type);
   const category = categories.find(item => item.id === categoryId) ?? categories[0];
 
@@ -66,7 +68,7 @@ function RecurringEditor({id}: {id?: string}) {
   };
   return (
     <div className="editor">
-      <SheetHeader title={existing ? t('Sửa lịch') : t('Lịch mới')} left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+      <SheetHeader title={existing ? t('Sửa lịch') : t('Lịch mới')} left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body">
         <Segmented value={type} onChange={setType} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />

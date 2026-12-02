@@ -49,3 +49,22 @@ export function parseAmount(input: string): number | null {
   const value = Number(digits);
   return Number.isSafeInteger(value) && value <= MAX_AMOUNT ? value : null;
 }
+
+/**
+ * Reads an amount the way people type it in search: "65.000", "65,000", "65k", "1tr2" (1,200,000),
+ * "1.5tr", "2m". `exact` is false for plain digits, which still match as part of an amount while typing.
+ */
+export function parseSearchAmount(input: string): {value: number; exact: boolean} | null {
+  const text = String(input ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(/đ|₫|vnd/g, '');
+  if (!text) return null;
+  let match = /^(\d+(?:[.,]\d+)?)(k|nghìn|nghin|ngàn|ngan)$/.exec(text);
+  if (match) return {value: Math.round(Number(match[1].replace(',', '.')) * 1000), exact: true};
+  match = /^(\d+(?:[.,]\d+)?)(tr|triệu|trieu|m)(\d{0,3})$/.exec(text);
+  if (match) {
+    const tail = match[3] ? Number(match[3]) / 10 ** match[3].length : 0;
+    return {value: Math.round((Number(match[1].replace(',', '.')) + tail) * 1_000_000), exact: true};
+  }
+  if (/^\d{1,3}([.,]\d{3})+$/.test(text)) return {value: Number(text.replace(/[.,]/g, '')), exact: true};
+  if (/^\d+$/.test(text) && text.length <= 12) return {value: Number(text), exact: false};
+  return null;
+}

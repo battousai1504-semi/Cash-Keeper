@@ -5,7 +5,7 @@ import {dateKey, timeKey} from '../../shared/dates';
 import {longDayLabel} from '../lib/format';
 import {money, formatNumber} from '../../shared/money';
 import {sortedWallets, totals, uid, useStore, walletBalance} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {Field, useActions, useConfirm, useToast} from '../components/ui';
 import {PALETTE, WALLET_ICONS, WalletGlyph} from '../components/glyphs';
 import {Keypad} from '../components/Keypad';
@@ -104,6 +104,8 @@ export function WalletEditor({walletId}: {walletId?: string}) {
   const [color, setColor] = useState(existing?.color ?? PALETTE[2]);
   const [opening, setOpening] = useState(String(existing?.opening ?? ''));
 
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([name, icon, color, opening]));
   const save = async () => {
     const clean = name.trim();
     if (!clean) return toast(t('Nhập tên ví.'), 'error');
@@ -122,7 +124,7 @@ export function WalletEditor({walletId}: {walletId?: string}) {
 
   return (
     <div className="editor">
-      <SheetHeader title={existing ? t('Sửa ví') : t('Ví mới')} left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+      <SheetHeader title={existing ? t('Sửa ví') : t('Ví mới')} left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body">
         <div className="category-hero">
@@ -165,6 +167,8 @@ export function TransferSheet({transferId}: {transferId?: string}) {
   const [note, setNote] = useState(existing?.note ?? '');
   const [keypad, setKeypad] = useState(!existing);
 
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([from, to, amount, date, note]));
   if (wallets.length < 2) {
     return <div className="editor"><SheetHeader title={t('Chuyển tiền')} right={<button type="button" className="text-btn" onClick={close}>{t('Đóng')}</button>} />
       <div className="sheet-body"><p className="muted">{t('Cần ít nhất hai ví để chuyển tiền.')}</p></div></div>;
@@ -197,7 +201,7 @@ export function TransferSheet({transferId}: {transferId?: string}) {
   );
   return (
     <div className="editor">
-      <SheetHeader title={existing ? t('Sửa lần chuyển') : t('Chuyển tiền')} left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+      <SheetHeader title={existing ? t('Sửa lần chuyển') : t('Chuyển tiền')} left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body editor-body" onClick={event => { if (!(event.target as HTMLElement).closest('.amount-display, .keypad')) setKeypad(false); }}>
         <button type="button" className={`amount-display accent ${keypad ? 'editing' : ''}`} onClick={() => setKeypad(true)}>

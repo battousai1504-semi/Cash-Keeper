@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {ImagePlus, Trash2} from 'lucide-react';
 import type {Category, EntryType} from '../../shared/types';
 import {useStore, sortedCategories, uid} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {CategoryIcon, Field, Segmented, useConfirm, useToast} from '../components/ui';
 import {PALETTE, STICKERS} from '../components/glyphs';
 import {pickImage, preparePhoto} from '../lib/image';
@@ -20,6 +20,8 @@ export function CategoryEditor({categoryId, type: initialType = 'expense', onSav
   const [color, setColor] = useState(existing?.color ?? PALETTE[0]);
   const [sticker, setSticker] = useState<{id?: string; full?: Blob; thumb?: Blob; url?: string}>({id: existing?.stickerPhotoId});
 
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([name, type, emoji, color, sticker.id, sticker.url]));
   const used = existing && store.list('entry').some(entry => entry.categoryId === existing.id);
   const preview: Category = {id: 'preview', name, type, emoji, color};
 
@@ -70,7 +72,7 @@ export function CategoryEditor({categoryId, type: initialType = 'expense', onSav
   return (
     <div className="editor">
       <SheetHeader title={existing ? t('Sửa danh mục') : t('Danh mục mới')}
-        left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+        left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body">
         <div className="category-hero">

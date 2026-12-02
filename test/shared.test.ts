@@ -58,3 +58,19 @@ describe('recurring', () => {
     expect(dueRecurring([{...rule, active: false}], '2026-11-28').entries).toHaveLength(0);
   });
 });
+
+describe('search amounts', () => {
+  it('understands the ways people type money', async () => {
+    const {parseSearchAmount} = await import('../shared/money');
+    expect(parseSearchAmount('65.000')).toEqual({value: 65000, exact: true});
+    expect(parseSearchAmount('65,000đ')).toEqual({value: 65000, exact: true});
+    expect(parseSearchAmount('65k')).toEqual({value: 65000, exact: true});
+    expect(parseSearchAmount('65.5K')).toEqual({value: 65500, exact: true});
+    expect(parseSearchAmount('1tr2')).toEqual({value: 1200000, exact: true});
+    expect(parseSearchAmount('1.5tr')).toEqual({value: 1500000, exact: true});
+    expect(parseSearchAmount('2 triệu')).toEqual({value: 2000000, exact: true});
+    expect(parseSearchAmount('2m')).toEqual({value: 2000000, exact: true});
+    expect(parseSearchAmount('650')).toEqual({value: 650, exact: false});
+    expect(parseSearchAmount('phở')).toBeNull();
+  });
+});

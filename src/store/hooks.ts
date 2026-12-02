@@ -1,5 +1,6 @@
 import {createContext, useContext, useSyncExternalStore} from 'react';
 import type {Budget, Category, Entry, EntryType, Wallet} from '../../shared/types';
+import {parseSearchAmount} from '../../shared/money';
 import type {Store} from './store';
 
 export const StoreContext = createContext<Store | null>(null);
@@ -32,6 +33,9 @@ export function sortEntries(entries: Entry[]): Entry[] {
 
 export function filterEntries(store: Store, filter: EntryFilter = {}): Entry[] {
   const term = filter.search ? fold(filter.search.trim()) : '';
+  const searchAmount = filter.search ? parseSearchAmount(filter.search) : null;
+  const matchesAmount = (amount: number) => !!searchAmount &&
+    (searchAmount.exact ? amount === searchAmount.value : String(amount).includes(String(searchAmount.value)));
   const categories = store.data.category;
   const result = store.list('entry').filter(entry =>
     (!filter.month || entry.date.startsWith(filter.month)) &&
@@ -42,7 +46,8 @@ export function filterEntries(store: Store, filter: EntryFilter = {}): Entry[] {
     (!filter.walletId || entry.walletId === filter.walletId) &&
     (!filter.type || entry.type === filter.type) &&
     (!filter.categoryId || entry.categoryId === filter.categoryId) &&
-    (!term || fold(`${entry.note} ${categories.get(entry.categoryId)?.name ?? ''} ${entry.amount} ${entry.date.split('-').reverse().join('/')}`).includes(term)));
+    (!term || matchesAmount(entry.amount) ||
+      fold(`${entry.note} ${categories.get(entry.categoryId)?.name ?? ''} ${entry.date.split('-').reverse().join('/')}`).includes(term)));
   return sortEntries(result);
 }
 
@@ -93,3 +98,21 @@ export function categoryBudgets(store: Store, month: string): Budget[] {
 /** Random id. Falls back to getRandomValues when randomUUID is unavailable (plain-http LAN testing). */
 export const uid = (): string => typeof crypto.randomUUID === 'function' ? crypto.randomUUID()
   : [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Categories of one type, most likely first: recently used ones lead, and use around the same
+ * time of day counts double (coffee in the morning, lunch at noon). Ties keep the user's order.
+ */
+export function rankCategories(store: Store, type: EntryType, at = new Date()): Category[] {
+  const hour = at.getHours();
+  const score = new Map<string, number>();
+  const recent = store.list('entry').filter(entry => entry.type === type && !entry.recurringId)
+    .sort((a, b) => b.createdAt - a.createdAt).slice(0, 60);
+  recent.forEach((entry, index) => {
+    const entryHour = entry.time ? Number(entry.time.slice(0, 2)) : new Date(entry.createdAt).getHours();
+    const gap = Math.abs(entryHour - hour);
+    const nearby = Math.min(gap, 24 - gap) <= 2 ? 2 : 1;
+    score.set(entry.categoryId, (score.get(entry.categoryId) ?? 0) + nearby / (1 + index * 0.15));
+  });
+  return sortedCategories(store, type).sort((a, b) => (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0));
+}

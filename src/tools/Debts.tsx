@@ -5,7 +5,7 @@ import {dateKey} from '../../shared/dates';
 import {longDayLabel} from '../lib/format';
 import {money} from '../../shared/money';
 import {uid, useStore} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {Avatar, Empty, Field, MoneyInput, Segmented, useConfirm, useToast} from '../components/ui';
 import {t} from '../i18n';
 
@@ -56,6 +56,8 @@ function DebtEditor({id, direction: initialDirection = 'lent'}: {id?: string; di
   const [date, setDate] = useState(existing?.date ?? dateKey());
   const [due, setDue] = useState(existing?.due ?? '');
   const [note, setNote] = useState(existing?.note ?? '');
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([name, direction, amount, date, due, note]));
   const save = async () => {
     if (!name.trim() || !amount) return toast(t('Nhập tên và số tiền.'), 'error');
     const paid = existing ? existing.amount - remaining(existing) : 0;
@@ -65,7 +67,7 @@ function DebtEditor({id, direction: initialDirection = 'lent'}: {id?: string; di
   };
   return (
     <div className="editor">
-      <SheetHeader title={existing ? t('Sửa khoản nợ') : t('Khoản nợ mới')} left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+      <SheetHeader title={existing ? t('Sửa khoản nợ') : t('Khoản nợ mới')} left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body">
         <Segmented value={direction} onChange={setDirection} options={[['lent', t('Mình cho vay')], ['borrowed', t('Mình đi vay')]]} />

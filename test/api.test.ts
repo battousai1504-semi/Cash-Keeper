@@ -164,3 +164,34 @@ describe('quick capture shortcut', () => {
     expect((await call('/api/quick?t=short', {method: 'POST', body: 'x'})).status).toBe(401);
   });
 });
+
+describe('recovery codes', () => {
+  it('resets a forgotten password with the code, then rotates it', async () => {
+    const {call} = setup();
+    const created = await call('/api/auth/signup', {method: 'POST', json: {name: 'An', email: 'an@example.com', password: 'mat-khau-123'}});
+    const {recoveryCode, user} = await created.json() as {recoveryCode: string; user: {hasRecovery: boolean}};
+    const oldCookie = created.headers.get('set-cookie')!.split(';')[0];
+    expect(recoveryCode).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/);
+    expect(user.hasRecovery).toBe(true);
+
+    const recover = (code: string, password = 'mat-khau-moi-456') =>
+      call('/api/auth/recover', {method: 'POST', json: {email: 'AN@example.com', code, password}});
+    expect((await recover('AAAA-BBBB-CCCC-DDDD')).status).toBe(400);
+    const ok = await recover(recoveryCode.toLowerCase().replace(/-/g, ' '));
+    expect(ok.status).toBe(200);
+    const {recoveryCode: next} = await ok.json() as {recoveryCode: string};
+    expect(next).not.toBe(recoveryCode);
+    expect((await (await call('/api/me', {cookie: oldCookie})).json() as {user: unknown}).user).toBeNull();
+    expect((await call('/api/auth/signin', {method: 'POST', json: {email: 'an@example.com', password: 'mat-khau-123'}})).status).toBe(401);
+    const signedIn = await call('/api/auth/signin', {method: 'POST', json: {email: 'an@example.com', password: 'mat-khau-moi-456'}});
+    expect(signedIn.status).toBe(200);
+    expect((await recover(recoveryCode)).status).toBe(400);
+
+    const cookie = signedIn.headers.get('set-cookie')!.split(';')[0];
+    expect((await call('/api/me/recovery', {method: 'POST', cookie, json: {password: 'sai'}})).status).toBe(400);
+    const rotated = await call('/api/me/recovery', {method: 'POST', cookie, json: {password: 'mat-khau-moi-456'}});
+    const {recoveryCode: third} = await rotated.json() as {recoveryCode: string};
+    expect((await recover(next)).status).toBe(400);
+    expect((await recover(third, 'mat-khau-thu-ba-789')).status).toBe(200);
+  });
+});

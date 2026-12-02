@@ -1,5 +1,6 @@
 import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
+import {t} from '../i18n';
 
 export interface SheetOptions {
   /** Taller sheet for editors. */
@@ -16,6 +17,8 @@ interface SheetApi {
 
 const SheetContext = createContext<SheetApi | null>(null);
 const FrameContext = createContext<() => void>(() => {});
+// Editors report unsaved input here; dismissing by gesture or Cancel then asks first.
+const GuardContext = createContext<{setDirty(dirty: boolean): void; request(): void}>({setDirty() {}, request() {}});
 
 export const useSheets = () => {
   const api = useContext(SheetContext);
@@ -24,6 +27,36 @@ export const useSheets = () => {
 };
 /** Closes the sheet the calling component is rendered in. */
 export const useCloseSheet = () => useContext(FrameContext);
+/** Close that asks "Discard changes?" when the sheet has unsaved input (for Cancel buttons). */
+export const useRequestClose = () => useContext(GuardContext).request;
+
+/** Marks the current sheet as having unsaved input while `dirty` is true. */
+export function useDiscardGuard(dirty: boolean) {
+  const guard = useContext(GuardContext);
+  useEffect(() => {
+    guard.setDirty(dirty);
+    return () => guard.setDirty(false);
+  }, [guard, dirty]);
+}
+
+/** True once any of the values differ from their first render. */
+export function useChanged(values: unknown[]): boolean {
+  const first = useRef(JSON.stringify(values));
+  return JSON.stringify(values) !== first.current;
+}
+
+function DiscardConfirm({onDiscard}: {onDiscard: () => void}) {
+  const close = useCloseSheet();
+  return (
+    <div className="action-sheet">
+      <div className="action-head"><strong>{t('Bỏ thay đổi?')}</strong><p>{t('Nội dung bạn vừa nhập sẽ không được lưu.')}</p></div>
+      <div className="action-group">
+        <button type="button" className="danger" onClick={() => { close(); onDiscard(); }}>{t('Bỏ thay đổi')}</button>
+      </div>
+      <button type="button" className="action-cancel" onClick={close}>{t('Tiếp tục nhập')}</button>
+    </div>
+  );
+}
 
 let counter = 0;
 
@@ -70,18 +103,25 @@ function SheetFrame({item, depth, onClose}: {item: SheetItem; depth: number; onC
   const [shown, setShown] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const sheets = useSheets();
+  const dirty = useRef(false);
+  const request = useCallback(() => {
+    if (!dirty.current) return onClose();
+    sheets.open(<DiscardConfirm onDiscard={() => { dirty.current = false; onClose(); }} />, {compact: true});
+  }, [onClose, sheets]);
+  const guard = useMemo(() => ({setDirty: (value: boolean) => { dirty.current = value; }, request}), [request]);
+  const requestRef = useRef(request);
+  requestRef.current = request;
   useEffect(() => {
     const frame = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
     return () => cancelAnimationFrame(frame);
   }, []);
   useEffect(() => {
     if (depth !== 0 || item.closing) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') request(); };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [depth, item.closing, onClose]);
+  }, [depth, item.closing, request]);
 
   // Pull down anywhere to dismiss, like iOS sheets: the gesture starts when the content is
   // scrolled to the top and the finger moves down; otherwise the content scrolls as usual.
@@ -149,7 +189,12 @@ function SheetFrame({item, depth, onClose}: {item: SheetItem; depth: number; onC
       if (!dragging) return;
       const first = samples[0], last = samples[samples.length - 1];
       const velocity = first && last ? (last.y - first.y) / Math.max(1, last.t - first.t) : 0;
-      if (dy > Math.min(140, element.offsetHeight * 0.25) || velocity > 0.5) {
+      const far = dy > Math.min(140, element.offsetHeight * 0.25) || velocity > 0.5;
+      if (far && dirty.current) {
+        // Unsaved input: spring back and ask instead of throwing it away.
+        reset(true);
+        requestRef.current();
+      } else if (far) {
         // Finish the slide from where the finger left it.
         element.style.transition = 'transform 0.24s cubic-bezier(0.3, 0.6, 0.4, 1)';
         element.style.transform = 'translate3d(0, 105%, 0)';
@@ -157,7 +202,7 @@ function SheetFrame({item, depth, onClose}: {item: SheetItem; depth: number; onC
           backdrop.current.style.transition = 'opacity 0.24s ease';
           backdrop.current.style.opacity = '0';
         }
-        closeRef.current();
+        requestRef.current();
       } else {
         reset(true);
       }
@@ -179,10 +224,10 @@ function SheetFrame({item, depth, onClose}: {item: SheetItem; depth: number; onC
   const className = ['sheet', item.options.full && 'sheet-full', item.options.compact && 'sheet-compact', depth > 0 && 'sheet-behind'].filter(Boolean).join(' ');
   return (
     <div className={`sheet-layer ${visible ? 'visible' : ''}`} role="presentation">
-      <div ref={backdrop} className="sheet-backdrop" onClick={onClose} />
+      <div ref={backdrop} className="sheet-backdrop" onClick={request} />
       <div ref={panel} className={className} role="dialog" aria-modal="true">
         <div className="sheet-grabber" aria-hidden="true" />
-        {item.node}
+        <GuardContext.Provider value={guard}>{item.node}</GuardContext.Provider>
       </div>
     </div>
   );

@@ -145,7 +145,7 @@ export interface Mutation {
 
 export interface Member { id: string; name: string; email: string; avatar?: string | null; owner: boolean }
 
-export interface Profile { id: string; name: string; email: string; avatar?: string | null; bookId: string }
+export interface Profile { id: string; name: string; email: string; avatar?: string | null; bookId: string; hasRecovery?: boolean }
 
 export interface PullResponse {
   version: number;

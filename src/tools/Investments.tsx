@@ -3,7 +3,7 @@ import {Plus, Trash2} from 'lucide-react';
 import type {Investment} from '../../shared/types';
 import {money} from '../../shared/money';
 import {uid, useStore} from '../store/hooks';
-import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
+import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
 import {Empty, Field, MoneyInput, Segmented, useConfirm, useToast} from '../components/ui';
 import {locale, t} from '../i18n';
 
@@ -57,6 +57,8 @@ function InvestmentEditor({id}: {id?: string}) {
   const [amount, setAmount] = useState(existing ? String(existing.quantity).replace('.', ',') : '');
   const [cost, setCost] = useState(existing?.cost ?? 0);
   const [price, setPrice] = useState(existing?.price ?? 0);
+  const cancel = useRequestClose();
+  useDiscardGuard(useChanged([name, asset, amount, cost, price]));
   const save = async () => {
     const qty = Number(amount.replace(',', '.'));
     if (!name.trim() || !Number.isFinite(qty) || qty <= 0) return toast(t('Nhập tên và số lượng.'), 'error');
@@ -65,7 +67,7 @@ function InvestmentEditor({id}: {id?: string}) {
   };
   return (
     <div className="editor">
-      <SheetHeader title={existing ? t('Sửa tài sản') : t('Tài sản mới')} left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>}
+      <SheetHeader title={existing ? t('Sửa tài sản') : t('Tài sản mới')} left={<button type="button" className="text-btn" onClick={cancel}>{t('Hủy')}</button>}
         right={<button type="button" className="text-btn strong" onClick={save}>{t('Lưu')}</button>} />
       <div className="sheet-body">
         <Segmented value={asset} onChange={setAsset} size="small" options={Object.entries(ASSETS).map(([key, [label]]) => [key as Investment['asset'], label.split(' ')[0]])} />
