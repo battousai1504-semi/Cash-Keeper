@@ -1,4 +1,4 @@
-import {useMemo} from 'react';
+import {useMemo, useRef} from 'react';
 import {ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, Images, Inbox as InboxIcon, List, Plus, RotateCcw, Search} from 'lucide-react';
 import type {Entry} from '../../shared/types';
 import {asDate, dateKey, daysInMonth, shiftDay, shiftMonth, weekStart} from '../../shared/dates';
@@ -37,6 +37,21 @@ export function StatPair({income, expense, compact}: {income: number; expense: n
   );
 }
 
+
+/** Horizontal swipe helper for calendars: swipe the month or week card to move to the next or previous one. */
+function useSwipe(onSwipe: (direction: 1 | -1) => void) {
+  const start = useRef<{x: number; y: number} | null>(null);
+  return {
+    onTouchStart: (event: React.TouchEvent) => { start.current = {x: event.touches[0].clientX, y: event.touches[0].clientY}; },
+    onTouchEnd: (event: React.TouchEvent) => {
+      if (!start.current) return;
+      const dx = event.changedTouches[0].clientX - start.current.x;
+      const dy = event.changedTouches[0].clientY - start.current.y;
+      start.current = null;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) onSwipe(dx < 0 ? 1 : -1);
+    },
+  };
+}
 
 export function Home({state, setState, openProfile}: {state: HomeState; setState: (next: Partial<HomeState>) => void; openProfile: () => void}) {
   const store = useStore();
@@ -97,6 +112,7 @@ function MonthCard({store, month, entries, state, setState, today, walletId}: {
     const next = shiftMonth(month, step);
     setState({day: `${next}-${String(Math.min(Number(state.day.slice(8)), daysInMonth(next))).padStart(2, '0')}`});
   };
+  const swipe = useSwipe(changeMonth);
   const byDay = useMemo(() => {
     const map = new Map<string, Entry[]>();
     for (const entry of entries) map.set(entry.date, [...(map.get(entry.date) ?? []), entry]);
@@ -109,7 +125,7 @@ function MonthCard({store, month, entries, state, setState, today, walletId}: {
   const cells = Array.from({length: Math.ceil((offset + length) / 7) * 7}, (_, index) => index - offset + 1);
 
   return (
-    <section className="card month-card">
+    <section className="card month-card" {...swipe}>
       <header className="month-head">
         <div className="month-title">
           <h2>{monthLabel(month)}</h2>
@@ -173,6 +189,7 @@ function DayView({store, entries, state, setState, today, walletId}: {
   const sum = totals(entries);
   const range = weekRangeLabel(days[0], days[6]);
   const ids = entries.map(entry => entry.id);
+  const swipe = useSwipe(direction => setState({day: shiftDay(state.day, direction * 7)}));
 
   return (
     <>
@@ -183,7 +200,7 @@ function DayView({store, entries, state, setState, today, walletId}: {
           {sum.income > 0 && <span className="income"><ArrowDownLeft size={15} /> {money(sum.income)}</span>}
         </div>
       </div>
-      <section className="card week-card">
+      <section className="card week-card" {...swipe}>
         <header>
           <button type="button" className="round-btn small tinted" aria-label={t('Tuần trước')} onClick={() => setState({day: shiftDay(state.day, -7)})}><ChevronLeft size={18} /></button>
           <span className="week-range">{range}</span>

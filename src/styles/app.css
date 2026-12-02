@@ -50,11 +50,11 @@
 
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
-html { background: var(--bg); -webkit-text-size-adjust: 100%; overscroll-behavior-y: none; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
 html.sheet-open { overflow: hidden; }
 body {
   margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 16px;
-  line-height: 1.35; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none;
+  line-height: 1.35; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
@@ -736,7 +736,6 @@ img, .photo-card, .cal-cell, button { -webkit-touch-callout: none; }
 .lang-toggle button { padding: 6px 11px; border-radius: 999px; font-size: 13px; font-weight: 700; color: var(--text-2); }
 .lang-toggle button.active { background: var(--accent); color: #fff; }
 
-/* Tab changes are animated from script; the plain fade would fight the slide. */
-.screen-slot > .screen { animation: none; }
+/* The screen being swiped back is moved from script. */
 .screen-slot { backface-visibility: hidden; }
 .content { overflow-x: clip; }

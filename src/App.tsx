@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ChartPie, ClipboardList, CreditCard, House, Plus, User} from 'lucide-react';
 import type {Profile as ProfileType} from '../shared/types';
 import {dateKey} from '../shared/dates';
@@ -111,7 +111,6 @@ function Root() {
 }
 
 type Tab = 'home' | 'stats' | 'accounts' | 'budget' | 'profile';
-const TAB_ORDER: Tab[] = ['home', 'stats', 'accounts', 'budget', 'profile'];
 const TABS: [Tab, string, typeof House][] = [
   ['home', t('Trang chủ'), House], ['stats', t('Thống kê'), ChartPie], ['accounts', t('Tài khoản'), ClipboardList], ['budget', t('Ngân sách'), CreditCard], ['profile', t('Cá nhân'), User],
 ];
@@ -139,137 +138,89 @@ function Shell({store}: {store: Store}) {
     };
   }, [store]);
 
-  // Direction of the last screen change: the new screen slides in from that side.
-  const enterFrom = useRef<'right' | 'left' | null>(null);
   const select = (next: Tab) => {
     if (next === tab) {
       if (next === 'profile') setProfilePage('');
       if (next === 'home') setHome(current => ({...current, day: dateKey()}));
     }
-    const from = TAB_ORDER.indexOf(next) - TAB_ORDER.indexOf(tab);
-    enterFrom.current = from > 0 ? 'right' : from < 0 ? 'left' : null;
     setTab(next);
     window.scrollTo({top: 0});
   };
   const openPage = (page: string) => {
-    enterFrom.current = page ? 'right' : 'left';
     setProfilePage(page);
     window.scrollTo({top: 0});
   };
   const add = () => sheets.open(<EntrySheet date={tab === 'home' && home.mode === 'day' ? home.day : undefined} walletId={home.walletId || undefined} />, {full: true});
 
+  // Inside a profile sub-page, swiping from left to right goes back, following the finger like iOS.
   const mainRef = useRef<HTMLElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
-  const screenKey = `${tab}/${profilePage}`;
-
-  // The new screen glides in from the side it came from.
-  useLayoutEffect(() => {
-    const slot = slotRef.current;
-    const from = enterFrom.current;
-    enterFrom.current = null;
-    if (!slot || !from || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const offset = Math.min(innerWidth, 560) * 0.22 * (from === 'right' ? 1 : -1);
-    slot.animate(
-      [{transform: `translate3d(${offset}px, 0, 0)`, opacity: 0.25}, {transform: 'translate3d(0, 0, 0)', opacity: 1}],
-      {duration: 300, easing: 'cubic-bezier(0.22, 0.9, 0.3, 1)'},
-    );
-  }, [screenKey]);
-
-  // Horizontal swipes move between tabs; inside a profile sub-page a left-to-right swipe goes back.
-  const current = useRef({tab, profilePage, select, openPage});
-  current.current = {tab, profilePage, select, openPage};
+  const pageRef = useRef(profilePage);
+  pageRef.current = profilePage;
+  const openRef = useRef(openPage);
+  openRef.current = openPage;
   useEffect(() => {
     const main = mainRef.current;
     if (!main) return;
     let start: {x: number; y: number} | null = null;
     let axis: 'x' | 'y' | null = null;
     let dx = 0;
-    let busy = false;
     let frame = 0;
-    // Recent positions give the release velocity, so a quick flick counts even when short.
-    let samples: {x: number; t: number}[] = [];
-    const width = () => Math.min(innerWidth, 560);
-    const target = () => {
-      const {tab: active, profilePage: page} = current.current;
-      if (page) return dx > 0 ? 'back' : null;
-      const next = TAB_ORDER[TAB_ORDER.indexOf(active) + (dx < 0 ? 1 : -1)];
-      return next ?? null;
-    };
+    const samples: {x: number; t: number}[] = [];
     const paint = () => {
       frame = 0;
-      const slot = slotRef.current;
-      if (!slot) return;
-      const blocked = !target();
-      const offset = blocked ? Math.sign(dx) * Math.pow(Math.abs(dx), 0.7) : dx;
-      slot.style.transform = `translate3d(${offset}px, 0, 0)`;
-      slot.style.opacity = String(blocked ? 1 : 1 - Math.min(0.35, Math.abs(dx) / width() * 0.5));
-    };
-    const settle = (slot: HTMLElement) => {
-      slot.style.transform = '';
-      slot.style.opacity = '';
-      slot.style.willChange = '';
+      if (slotRef.current) slotRef.current.style.transform = `translate3d(${dx}px, 0, 0)`;
     };
     const onStart = (event: TouchEvent) => {
-      const element = event.target as HTMLElement;
-      if (busy || event.touches.length !== 1 || element.closest('.chips, input, textarea, select, .no-swipe')) {
+      const target = event.target as HTMLElement;
+      if (!pageRef.current || event.touches.length !== 1 || target.closest('.chips, input, textarea, select, .no-swipe')) {
         start = null;
         return;
       }
       start = {x: event.touches[0].clientX, y: event.touches[0].clientY};
       axis = null;
       dx = 0;
-      samples = [{x: start.x, t: performance.now()}];
+      samples.length = 0;
     };
     const onMove = (event: TouchEvent) => {
-      if (!start) return;
+      if (!start || axis === 'y') return;
       const x = event.touches[0].clientX;
-      dx = x - start.x;
-      const dy = event.touches[0].clientY - start.y;
-      if (!axis && Math.hypot(dx, dy) > 8) {
-        axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
-        if (axis === 'x' && slotRef.current) slotRef.current.style.willChange = 'transform, opacity';
+      const moveX = x - start.x;
+      const moveY = event.touches[0].clientY - start.y;
+      if (!axis) {
+        if (Math.hypot(moveX, moveY) < 8) return;
+        axis = moveX > 0 && moveX > Math.abs(moveY) * 1.2 ? 'x' : 'y';
+        if (axis === 'y') return;
+        if (slotRef.current) slotRef.current.style.transition = 'none';
       }
-      if (axis !== 'x') return;
       event.preventDefault();
+      dx = Math.max(0, moveX);
       samples.push({x, t: performance.now()});
       if (samples.length > 5) samples.shift();
       if (!frame) frame = requestAnimationFrame(paint);
     };
     const onEnd = () => {
       if (!start) return;
+      const swiping = axis === 'x';
       start = null;
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
       const slot = slotRef.current;
-      if (axis !== 'x' || !slot) return;
+      if (!swiping || !slot) return;
       const first = samples[0], last = samples[samples.length - 1];
-      const velocity = (last.x - first.x) / Math.max(1, last.t - first.t);
-      const goal = target();
-      const commit = goal && (Math.abs(dx) > width() * 0.28 || (Math.abs(velocity) > 0.35 && Math.sign(velocity) === Math.sign(dx)));
-      const from = slot.style.transform || 'translate3d(0, 0, 0)';
-      const fromOpacity = slot.style.opacity || '1';
-      if (!commit) {
-        // Spring back to the middle.
-        const back = slot.animate([{transform: from, opacity: fromOpacity}, {transform: 'translate3d(0, 0, 0)', opacity: 1}],
-          {duration: 260, easing: 'cubic-bezier(0.25, 1, 0.5, 1)'});
-        settle(slot);
-        back.onfinish = () => settle(slot);
-        return;
+      const velocity = first && last ? (last.x - first.x) / Math.max(1, last.t - first.t) : 0;
+      if (dx > Math.min(innerWidth, 560) * 0.3 || velocity > 0.4) {
+        slot.style.transition = 'transform 0.2s cubic-bezier(0.3, 0.6, 0.4, 1)';
+        slot.style.transform = 'translate3d(100%, 0, 0)';
+        setTimeout(() => {
+          slot.style.transition = '';
+          slot.style.transform = '';
+          openRef.current('');
+        }, 200);
+      } else {
+        slot.style.transition = 'transform 0.28s cubic-bezier(0.25, 1, 0.5, 1)';
+        slot.style.transform = '';
       }
-      // Carry on in the swipe direction, then show the next screen.
-      busy = true;
-      const exit = Math.sign(dx) * width() * 0.45;
-      const remaining = Math.max(90, Math.min(180, (width() - Math.abs(dx)) / Math.max(0.6, Math.abs(velocity))));
-      const out = slot.animate([{transform: from, opacity: fromOpacity}, {transform: `translate3d(${exit}px, 0, 0)`, opacity: 0}],
-        {duration: remaining, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards'});
-      out.onfinish = () => {
-        busy = false;
-        const {select: go, openPage: open} = current.current;
-        if (goal === 'back') open('');
-        else go(goal as Tab);
-        settle(slot);
-        out.cancel();
-      };
     };
     main.addEventListener('touchstart', onStart, {passive: true});
     main.addEventListener('touchmove', onMove, {passive: false});
@@ -287,7 +238,7 @@ function Shell({store}: {store: Store}) {
   return (
     <div className="app">
       <main className="content" ref={mainRef}>
-        <div key={screenKey} ref={slotRef} className="screen-slot">
+        <div key={`${tab}/${profilePage}`} ref={slotRef} className="screen-slot">
           {tab === 'home' && <Home state={home} setState={next => setHome(current => ({...current, ...next}))} openProfile={() => select('profile')} />}
           {tab === 'stats' && <Stats state={stats} setState={next => setStats(current => ({...current, ...next}))} />}
           {tab === 'accounts' && <Accounts />}

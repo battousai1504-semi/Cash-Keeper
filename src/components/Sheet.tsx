@@ -68,9 +68,10 @@ export function SheetProvider({children}: {children: ReactNode}) {
 
 function SheetFrame({item, depth, onClose}: {item: SheetItem; depth: number; onClose: () => void}) {
   const [shown, setShown] = useState(false);
-  const [drag, setDrag] = useState(0);
-  const start = useRef<{y: number; t: number} | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const frame = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
     return () => cancelAnimationFrame(frame);
@@ -82,41 +83,104 @@ function SheetFrame({item, depth, onClose}: {item: SheetItem; depth: number; onC
     return () => removeEventListener('keydown', onKey);
   }, [depth, item.closing, onClose]);
 
-  // Drag down from the grabber or header to dismiss.
-  const onPointerDown = (event: React.PointerEvent) => {
-    const target = event.target as HTMLElement;
-    if (!target.closest('.sheet-grabber, .sheet-header') || target.closest('button, input, select, textarea, a')) return;
-    start.current = {y: event.clientY, t: performance.now()};
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  };
-  const onPointerMove = (event: React.PointerEvent) => {
-    if (start.current) setDrag(Math.max(0, event.clientY - start.current.y));
-  };
-  const onPointerUp = (event: React.PointerEvent) => {
-    if (!start.current) return;
-    const distance = event.clientY - start.current.y;
-    const velocity = distance / Math.max(1, performance.now() - start.current.t);
-    start.current = null;
-    if (distance > 110 || velocity > 0.6) onClose();
-    setDrag(0);
-  };
+  // Pull down anywhere to dismiss, like iOS sheets: the gesture starts when the content is
+  // scrolled to the top and the finger moves down; otherwise the content scrolls as usual.
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    let start: {x: number; y: number; t: number} | null = null;
+    let scroller: HTMLElement | null = null;
+    let mode: 'drag' | 'none' | null = null;
+    let dy = 0;
+    let frame = 0;
+    const samples: {y: number; t: number}[] = [];
+    const paint = () => {
+      frame = 0;
+      element.style.transform = `translate3d(0, ${dy}px, 0)`;
+      if (backdrop.current) backdrop.current.style.opacity = String(Math.max(0, 1 - dy / (element.offsetHeight || 600)));
+    };
+    const reset = (animate: boolean) => {
+      element.style.transition = animate ? 'transform 0.3s cubic-bezier(0.25, 1, 0.5, 1)' : '';
+      element.style.transform = '';
+      if (backdrop.current) {
+        backdrop.current.style.transition = animate ? 'opacity 0.3s ease' : '';
+        backdrop.current.style.opacity = '';
+      }
+    };
+    const onStart = (event: TouchEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.touches.length !== 1 || target.closest('input, textarea, select, .keypad, .photo-zoom, .no-drag')) {
+        start = null;
+        return;
+      }
+      start = {x: event.touches[0].clientX, y: event.touches[0].clientY, t: performance.now()};
+      scroller = target.closest('.sheet-body');
+      mode = null;
+      dy = 0;
+      samples.length = 0;
+    };
+    const onMove = (event: TouchEvent) => {
+      if (!start || mode === 'none') return;
+      const y = event.touches[0].clientY;
+      const moveY = y - start.y;
+      const moveX = event.touches[0].clientX - start.x;
+      if (!mode) {
+        if (Math.hypot(moveX, moveY) < 6) return;
+        const atTop = !scroller || scroller.scrollTop <= 0;
+        mode = moveY > 0 && Math.abs(moveY) > Math.abs(moveX) && atTop ? 'drag' : 'none';
+        if (mode === 'none') return;
+        start.y = y;
+        element.style.transition = 'none';
+        if (backdrop.current) backdrop.current.style.transition = 'none';
+      }
+      event.preventDefault();
+      dy = Math.max(0, y - start.y);
+      samples.push({y, t: performance.now()});
+      if (samples.length > 5) samples.shift();
+      if (!frame) frame = requestAnimationFrame(paint);
+    };
+    const onEnd = () => {
+      if (!start) return;
+      const dragging = mode === 'drag';
+      start = null;
+      mode = null;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      if (!dragging) return;
+      const first = samples[0], last = samples[samples.length - 1];
+      const velocity = first && last ? (last.y - first.y) / Math.max(1, last.t - first.t) : 0;
+      if (dy > Math.min(140, element.offsetHeight * 0.25) || velocity > 0.5) {
+        // Finish the slide from where the finger left it.
+        element.style.transition = 'transform 0.24s cubic-bezier(0.3, 0.6, 0.4, 1)';
+        element.style.transform = 'translate3d(0, 105%, 0)';
+        if (backdrop.current) {
+          backdrop.current.style.transition = 'opacity 0.24s ease';
+          backdrop.current.style.opacity = '0';
+        }
+        closeRef.current();
+      } else {
+        reset(true);
+      }
+    };
+    element.addEventListener('touchstart', onStart, {passive: true});
+    element.addEventListener('touchmove', onMove, {passive: false});
+    element.addEventListener('touchend', onEnd);
+    element.addEventListener('touchcancel', onEnd);
+    return () => {
+      element.removeEventListener('touchstart', onStart);
+      element.removeEventListener('touchmove', onMove);
+      element.removeEventListener('touchend', onEnd);
+      element.removeEventListener('touchcancel', onEnd);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
 
   const visible = shown && !item.closing;
   const className = ['sheet', item.options.full && 'sheet-full', item.options.compact && 'sheet-compact', depth > 0 && 'sheet-behind'].filter(Boolean).join(' ');
   return (
     <div className={`sheet-layer ${visible ? 'visible' : ''}`} role="presentation">
-      <div className="sheet-backdrop" onClick={onClose} />
-      <div
-        ref={panel}
-        className={className}
-        role="dialog"
-        aria-modal="true"
-        style={drag ? {transform: `translateY(${drag}px)`, transition: 'none'} : undefined}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-      >
+      <div ref={backdrop} className="sheet-backdrop" onClick={onClose} />
+      <div ref={panel} className={className} role="dialog" aria-modal="true">
         <div className="sheet-grabber" aria-hidden="true" />
         {item.node}
       </div>
