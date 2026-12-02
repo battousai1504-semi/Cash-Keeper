@@ -265,29 +265,12 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
         {existing && (
           <button type="button" className="danger-row" onClick={remove}><Trash2 size={18} /> {t('Xóa giao dịch')}</button>
         )}
-        <div className="keypad-spacer" style={{height: keypad ? 'var(--dock-space, 380px)' : 24}} />
+        <div className="keypad-spacer" style={{height: keypad ? 'var(--dock-space, 330px)' : 24}} />
       </div>
 
       {keypad && (
-        // Amount, category and Save stay within thumb reach: type, tap a category, save.
-        <div className="entry-dock">
-          <div className="category-strip" role="listbox" aria-label={t('Danh mục')}>
-            {ranked.map(category => (
-              <button key={category.id} type="button" role="option" aria-selected={category.id === categoryId}
-                className={`strip-cell ${category.id === categoryId ? 'selected' : ''}`} style={{'--c': category.color} as React.CSSProperties}
-                onClick={() => pickCategory(category.id)}>
-                <CategoryIcon category={category} size={38} photoUrl={store.photoUrl(category.stickerPhotoId)} />
-                <span>{category.name}</span>
-              </button>
-            ))}
-            <button type="button" className="strip-cell add" onClick={addCategory}>
-              <span className="category-icon dashed" style={{width: 38, height: 38}}><Plus size={18} /></span>
-              <span>{t('Thêm')}</span>
-            </button>
-          </div>
-          <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={save}
-            doneLabel={amount ? t('Lưu {amount}', {amount: money(amount)}) : t('Lưu')} />
-        </div>
+        <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={save}
+          doneLabel={amount ? t('Lưu {amount}', {amount: money(amount)}) : t('Lưu')} />
       )}
     </div>
   );
