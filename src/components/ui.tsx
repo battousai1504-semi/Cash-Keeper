@@ -1,5 +1,5 @@
 import {createContext, useCallback, useContext, useRef, useState, type ReactNode} from 'react';
-import {Check, X} from 'lucide-react';
+import {AlertTriangle, Check, X} from 'lucide-react';
 import type {Category, Member, Wallet} from '../../shared/types';
 import {SheetHeader, useCloseSheet, useSheets} from './Sheet';
 import {WalletGlyph} from './glyphs';
@@ -7,22 +7,34 @@ import {lang, setLang, t} from '../i18n';
 import {formatNumber} from '../../shared/money';
 
 // ---------- Toast ----------
-const ToastContext = createContext<(message: string, tone?: 'ok' | 'error') => void>(() => {});
+export type ToastTone = 'ok' | 'error' | 'warn';
+export interface ToastAction {label: string; onSelect: () => void}
+type ShowToast = (message: string, tone?: ToastTone, action?: ToastAction) => void;
+const ToastContext = createContext<ShowToast>(() => {});
 export const useToast = () => useContext(ToastContext);
 export function ToastProvider({children}: {children: ReactNode}) {
-  const [toast, setToast] = useState<{message: string; tone: 'ok' | 'error'; id: number} | null>(null);
+  const [toast, setToast] = useState<{message: string; tone: ToastTone; action?: ToastAction; id: number} | null>(null);
   const timer = useRef<number>(0);
-  const show = useCallback((message: string, tone: 'ok' | 'error' = 'ok') => {
+  const show = useCallback<ShowToast>((message, tone = 'ok', action) => {
     clearTimeout(timer.current);
-    setToast({message, tone, id: Date.now()});
-    timer.current = window.setTimeout(() => setToast(null), 2600);
+    setToast({message, tone, action, id: Date.now()});
+    // Leave time to reach the Undo button; warnings need a moment to read.
+    timer.current = window.setTimeout(() => setToast(null), action ? 5500 : tone === 'warn' ? 4200 : 2600);
   }, []);
   return (
     <ToastContext.Provider value={show}>
       {children}
-      <div className={`toast ${toast ? 'show' : ''} ${toast?.tone === 'error' ? 'error' : ''}`} role="status" aria-live="polite">
-        {toast && (toast.tone === 'error' ? <X size={18} /> : <Check size={18} />)}
+      <div className={`toast ${toast ? 'show' : ''} ${toast?.tone ?? ''} ${toast?.action ? 'has-action' : ''}`} role="status" aria-live="polite">
+        {toast && (toast.tone === 'error' ? <X size={18} /> : toast.tone === 'warn' ? <AlertTriangle size={18} /> : <Check size={18} />)}
         <span>{toast?.message}</span>
+        {toast?.action && (
+          <button type="button" className="toast-action" onClick={() => {
+            const action = toast.action!;
+            clearTimeout(timer.current);
+            setToast(null);
+            action.onSelect();
+          }}>{toast.action.label}</button>
+        )}
       </div>
     </ToastContext.Provider>
   );

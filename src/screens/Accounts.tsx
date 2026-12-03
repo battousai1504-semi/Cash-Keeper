@@ -1,14 +1,17 @@
 import {useState} from 'react';
-import {ArrowLeftRight, ArrowRight, Ellipsis, PlusCircle, Trash2} from 'lucide-react';
-import type {Transfer, Wallet} from '../../shared/types';
+import {ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Ellipsis, Plus, PlusCircle, Trash2} from 'lucide-react';
+import type {Entry, Transfer, Wallet} from '../../shared/types';
 import {dateKey, timeKey} from '../../shared/dates';
 import {longDayLabel} from '../lib/format';
 import {money, formatNumber} from '../../shared/money';
 import {sortedWallets, totals, uid, useStore, walletBalance} from '../store/hooks';
 import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
-import {Field, useActions, useConfirm, useToast} from '../components/ui';
+import {Empty, Field, useActions, useConfirm, useToast} from '../components/ui';
+import {EntryRow} from '../components/entries';
+import {EntrySheet} from '../sheets/EntrySheet';
 import {PALETTE, WALLET_ICONS, WalletGlyph} from '../components/glyphs';
 import {Keypad} from '../components/Keypad';
+import {useRemoveWithUndo} from '../store/undo';
 import {t} from '../i18n';
 
 export function Accounts() {
@@ -54,7 +57,7 @@ export function Accounts() {
           const balance = balances.get(wallet.id) ?? 0;
           return (
             <div key={wallet.id} className="card wallet-card" style={{'--c': wallet.color} as React.CSSProperties}>
-              <button type="button" className="wallet-main" onClick={() => sheets.open(<WalletEditor walletId={wallet.id} />, {full: true})}>
+              <button type="button" className="wallet-main" onClick={() => sheets.open(<WalletDetail walletId={wallet.id} />, {full: true})}>
                 <span className="wallet-icon"><WalletGlyph icon={wallet.icon} size={24} /></span>
                 <span className="wallet-copy">
                   <span className="wallet-name">{wallet.name}{wallet.isDefault && <span className="badge">{t('Mặc định')}</span>}</span>
@@ -153,15 +156,15 @@ export function WalletEditor({walletId}: {walletId?: string}) {
   );
 }
 
-export function TransferSheet({transferId}: {transferId?: string}) {
+export function TransferSheet({transferId, fromId}: {transferId?: string; fromId?: string}) {
   const store = useStore();
   const close = useCloseSheet();
   const toast = useToast();
-  const confirm = useConfirm();
+  const removeWithUndo = useRemoveWithUndo();
   const wallets = sortedWallets(store);
   const existing = store.get('transfer', transferId);
-  const [from, setFrom] = useState(existing?.from ?? wallets[0]?.id ?? '');
-  const [to, setTo] = useState(existing?.to ?? wallets[1]?.id ?? '');
+  const [from, setFrom] = useState(existing?.from ?? fromId ?? wallets[0]?.id ?? '');
+  const [to, setTo] = useState(existing?.to ?? wallets.find(wallet => wallet.id !== from)?.id ?? '');
   const [amount, setAmount] = useState(existing?.amount ?? 0);
   const [date, setDate] = useState(existing?.date ?? dateKey());
   const [note, setNote] = useState(existing?.note ?? '');
@@ -185,10 +188,9 @@ export function TransferSheet({transferId}: {transferId?: string}) {
     close();
   };
   const remove = async () => {
-    if (existing && await confirm(t('Xóa lần chuyển?'), t('Số dư hai ví sẽ được tính lại.'))) {
-      await store.remove('transfer', existing.id);
-      close();
-    }
+    if (!existing) return;
+    close();
+    await removeWithUndo([{kind: 'transfer', id: existing.id}], t('Đã xóa lần chuyển'));
   };
   const picker = (value: string, onChange: (id: string) => void) => (
     <div className="wallet-picker">
@@ -217,5 +219,96 @@ export function TransferSheet({transferId}: {transferId?: string}) {
       </div>
       {keypad && <Keypad value={amount} onChange={setAmount} onDone={() => setKeypad(false)} />}
     </div>
+  );
+}
+
+const PAGE = 60;
+type WalletItem = {kind: 'entry'; date: string; at: string; item: Entry} | {kind: 'transfer'; date: string; at: string; item: Transfer};
+
+/** One wallet: its balance, this month's money in and out, and everything that moved through it, transfers included. */
+export function WalletDetail({walletId}: {walletId: string}) {
+  const store = useStore();
+  const close = useCloseSheet();
+  const sheets = useSheets();
+  const [shown, setShown] = useState(PAGE);
+  const wallet = store.get('wallet', walletId);
+  if (!wallet) return <div className="sheet-body"><p className="muted center">{t('Ví không còn trong sổ.')}</p></div>;
+
+  const month = dateKey().slice(0, 7);
+  const entries = store.list('entry').filter(entry => entry.walletId === walletId);
+  const transfers = store.list('transfer').filter(item => item.from === walletId || item.to === walletId);
+  const items: WalletItem[] = [
+    ...entries.map(item => ({kind: 'entry' as const, date: item.date, at: `${item.time || ''}|${item.createdAt}`, item})),
+    ...transfers.map(item => ({kind: 'transfer' as const, date: item.date, at: `${item.time || ''}|${item.createdAt}`, item})),
+  ].sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
+  const change = (entry: WalletItem) => entry.kind === 'entry'
+    ? (entry.item.type === 'income' ? entry.item.amount : -entry.item.amount)
+    : (entry.item.to === walletId ? entry.item.amount : -entry.item.amount);
+  let monthIn = 0, monthOut = 0;
+  for (const entry of items) {
+    if (!entry.date.startsWith(month)) continue;
+    const value = change(entry);
+    if (value > 0) monthIn += value; else monthOut -= value;
+  }
+  const balance = walletBalance(store, walletId);
+  const ids = entries.map(entry => entry.id);
+  const groups = new Map<string, WalletItem[]>();
+  for (const entry of items.slice(0, shown)) groups.set(entry.date, [...(groups.get(entry.date) ?? []), entry]);
+
+  return (
+    <div className="editor">
+      <SheetHeader title={wallet.name} left={<button type="button" className="text-btn" onClick={close}>{t('Đóng')}</button>}
+        right={<button type="button" className="text-btn" onClick={() => sheets.open(<WalletEditor walletId={walletId} />, {full: true})}>{t('Sửa')}</button>} />
+      <div className="sheet-body">
+        <section className="card total-card wallet-hero" style={{'--c': wallet.color} as React.CSSProperties}>
+          <span className="wallet-icon large"><WalletGlyph icon={wallet.icon} size={32} /></span>
+          <span>{t('Số dư hiện tại')}</span>
+          <strong className={balance >= 0 ? 'income' : 'expense'}>{money(balance)}</strong>
+          <div className="total-split">
+            <div><span><ArrowDownLeft size={14} /> {t('Vào tháng này')}</span><b className="income">{money(monthIn)}</b></div>
+            <div><span><ArrowUpRight size={14} /> {t('Ra tháng này')}</span><b className="expense">{money(monthOut)}</b></div>
+          </div>
+        </section>
+        <div className="button-row nowrap">
+          <button type="button" className="btn soft" onClick={() => sheets.open(<EntrySheet walletId={walletId} />, {full: true})}><Plus size={18} /> {t('Thêm giao dịch')}</button>
+          <button type="button" className="btn soft" onClick={() => sheets.open(<TransferSheet fromId={walletId} />, {full: true})}><ArrowLeftRight size={18} /> {t('Chuyển tiền')}</button>
+        </div>
+        {items.length ? (
+          <div className="entry-groups">
+            {[...groups].map(([date, list]) => {
+              const net = list.reduce((sum, entry) => sum + change(entry), 0);
+              return (
+                <section key={date} className="entry-group">
+                  <header><strong>{longDayLabel(date)}</strong><span className={net < 0 ? 'expense' : 'income'}>{money(net, 'auto')}</span></header>
+                  <div className="card list">
+                    {list.map(entry => entry.kind === 'entry'
+                      ? <EntryRow key={entry.item.id} store={store} entry={entry.item} ids={ids} />
+                      : <WalletTransferRow key={entry.item.id} transfer={entry.item} walletId={walletId} />)}
+                  </div>
+                </section>
+              );
+            })}
+            {items.length > shown && <button type="button" className="btn soft" onClick={() => setShown(shown + PAGE)}>{t('Xem thêm')}</button>}
+          </div>
+        ) : <Empty title={t('Ví chưa có giao dịch')} text={t('Khoản thu, chi và chuyển tiền của ví này sẽ hiện ở đây.')} />}
+      </div>
+    </div>
+  );
+}
+
+function WalletTransferRow({transfer, walletId}: {transfer: Transfer; walletId: string}) {
+  const store = useStore();
+  const sheets = useSheets();
+  const incoming = transfer.to === walletId;
+  const other = store.get('wallet', incoming ? transfer.from : transfer.to);
+  return (
+    <button type="button" className="entry-row" onClick={() => sheets.open(<TransferSheet transferId={transfer.id} />, {full: true})}>
+      <span className="wallet-icon transfer-icon" style={{'--c': other?.color} as React.CSSProperties}><ArrowLeftRight size={20} /></span>
+      <span className="entry-copy">
+        <strong>{incoming ? t('Nhận từ {name}', {name: other?.name ?? '?'}) : t('Chuyển đến {name}', {name: other?.name ?? '?'})}</strong>
+        <span>{t('Chuyển tiền')}{transfer.time ? ` · ${transfer.time}` : ''}{transfer.note ? ` · ${transfer.note}` : ''}</span>
+      </span>
+      <strong className={`entry-amount ${incoming ? 'income' : 'expense'}`}>{money(transfer.amount, incoming ? '+' : '-')}</strong>
+    </button>
   );
 }

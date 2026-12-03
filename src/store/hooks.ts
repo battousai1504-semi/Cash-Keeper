@@ -1,6 +1,7 @@
 import {createContext, useContext, useSyncExternalStore} from 'react';
 import type {Budget, Category, Entry, EntryType, Wallet} from '../../shared/types';
-import {parseSearchAmount} from '../../shared/money';
+import {money, parseSearchAmount} from '../../shared/money';
+import {t} from '../i18n';
 import type {Store} from './store';
 
 export const StoreContext = createContext<Store | null>(null);
@@ -115,4 +116,44 @@ export function rankCategories(store: Store, type: EntryType, at = new Date()): 
     score.set(entry.categoryId, (score.get(entry.categoryId) ?? 0) + nearby / (1 + index * 0.15));
   });
   return sortedCategories(store, type).sort((a, b) => (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0));
+}
+
+/** Tracks the browser's online state. */
+export function useOnline(): boolean {
+  return useSyncExternalStore(onOnlineChange, () => navigator.onLine);
+}
+function onOnlineChange(listener: () => void) {
+  addEventListener('online', listener);
+  addEventListener('offline', listener);
+  return () => { removeEventListener('online', listener); removeEventListener('offline', listener); };
+}
+
+const level = (spent: number, limit: number) => spent >= limit ? 2 : spent >= limit * 0.8 ? 1 : 0;
+
+/**
+ * After an expense is saved: a warning when it pushed the monthly budget or its category limit
+ * past 80% or 100%. `before` is the entry as it was before editing, if any. The store already holds the new entry.
+ */
+export function budgetWarning(store: Store, entry: Entry, before?: Entry | null): string | null {
+  if (entry.type !== 'expense') return null;
+  const month = entry.date.slice(0, 7);
+  const expenses = store.list('entry').filter(item => item.type === 'expense' && item.date.startsWith(month));
+  const counted = (item?: Entry | null, categoryId?: string) => item && item.type === 'expense' && item.date.startsWith(month)
+    && (!categoryId || item.categoryId === categoryId) ? item.amount : 0;
+  const check = (categoryId: string) => {
+    const limit = budgetFor(store, month, categoryId)?.amount ?? 0;
+    if (limit <= 0) return null;
+    const after = expenses.reduce((sum, item) => sum + (!categoryId || item.categoryId === categoryId ? item.amount : 0), 0);
+    const previous = after - counted(entry, categoryId) + counted(before, categoryId);
+    const now = level(after, limit);
+    return now > level(previous, limit) ? {level: now, after, limit, percent: Math.round(after / limit * 100)} : null;
+  };
+  const category = check(entry.categoryId);
+  const total = check('');
+  const name = store.get('category', entry.categoryId)?.name ?? '';
+  if (category?.level === 2) return t('{name} vượt hạn mức {amount}', {name, amount: money(category.after - category.limit)});
+  if (total?.level === 2) return t('Vượt ngân sách tháng {amount}', {amount: money(total.after - total.limit)});
+  if (category) return t('{name} đã dùng {n}% hạn mức', {name, n: category.percent});
+  if (total) return t('Đã dùng {n}% ngân sách tháng', {n: total.percent});
+  return null;
 }

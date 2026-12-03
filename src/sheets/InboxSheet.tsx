@@ -3,7 +3,8 @@ import {money} from '../../shared/money';
 import {longDayLabel} from '../lib/format';
 import {useStore} from '../store/hooks';
 import {SheetHeader, useCloseSheet, useSheets} from '../components/Sheet';
-import {Empty, useConfirm} from '../components/ui';
+import {Empty} from '../components/ui';
+import {useRemoveWithUndo} from '../store/undo';
 import {Photo} from '../components/Photo';
 import {EntrySheet} from './EntrySheet';
 import {t} from '../i18n';
@@ -13,7 +14,7 @@ export function InboxSheet() {
   const store = useStore();
   const close = useCloseSheet();
   const sheets = useSheets();
-  const confirm = useConfirm();
+  const removeWithUndo = useRemoveWithUndo();
   const items = [...store.list('inbox')].sort((a, b) => b.createdAt - a.createdAt);
   return (
     <div className="editor">
@@ -30,11 +31,8 @@ export function InboxSheet() {
                     <span>{item.note || t('Không có nội dung')} · {longDayLabel(item.date || new Date(item.createdAt).toISOString().slice(0, 10))}</span>
                   </span>
                 </button>
-                <button type="button" className="round-btn" aria-label={t('Bỏ ảnh này')} onClick={async () => {
-                  if (!await confirm(t('Bỏ ảnh này?'), t('Ảnh sẽ bị xóa và không ghi vào sổ.'))) return;
-                  await store.remove('inbox', item.id);
-                  store.deletePhoto(item.photoId);
-                }}><Trash2 size={18} /></button>
+                <button type="button" className="round-btn" aria-label={t('Bỏ ảnh này')}
+                  onClick={() => removeWithUndo([{kind: 'inbox', id: item.id}], t('Đã bỏ ảnh'), [item.photoId])}><Trash2 size={18} /></button>
               </div>
             ))}
           </div>

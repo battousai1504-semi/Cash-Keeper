@@ -7,12 +7,13 @@ import {Store} from './store/store';
 import {StoreContext, useStore} from './store/hooks';
 import {SessionContext, cacheProfile, cachedProfile, type Session} from './session';
 import {SheetProvider, useSheets} from './components/Sheet';
-import {ToastProvider} from './components/ui';
+import {ToastProvider, useToast} from './components/ui';
+import {money} from '../shared/money';
 import {AuthScreen} from './screens/Auth';
 import {QuickPage} from './screens/QuickPage';
 import {InstallPage} from './screens/Install';
 import {detectPlatform, installSkipped, skipInstall} from './lib/platform';
-import {Home, type HomeState} from './screens/Home';
+import {Home, type HomeState, type Navigate} from './screens/Home';
 import {Stats, type StatsState} from './screens/Stats';
 import {Accounts} from './screens/Accounts';
 import {Budget} from './screens/Budget';
@@ -138,6 +139,17 @@ function Shell({store}: {store: Store}) {
   const [budgetMonth, setBudgetMonth] = useState(today.slice(0, 7));
   const [profilePage, setProfilePage] = useState('');
 
+  const toast = useToast();
+  useEffect(() => {
+    store.onRecurring = entries => {
+      const total = entries.reduce((sum, entry) => sum + (entry.type === 'income' ? entry.amount : -entry.amount), 0);
+      toast(entries.length === 1
+        ? t('Đã tự ghi giao dịch định kỳ: {note} {amount}', {note: entries[0].note || store.get('category', entries[0].categoryId)?.name || '', amount: money(entries[0].amount, entries[0].type === 'income' ? '+' : '-')})
+        : t('Đã tự ghi {n} giao dịch định kỳ ({amount})', {n: entries.length, amount: money(total, 'auto')}));
+    };
+    return () => { store.onRecurring = () => {}; };
+  }, [store, toast]);
+
   // Sync when the app comes back to the foreground, comes online, and every minute while open.
   useEffect(() => {
     const onVisible = () => { if (!document.hidden) void store.sync(); };
@@ -162,6 +174,12 @@ function Shell({store}: {store: Store}) {
   };
   const openPage = (page: string) => {
     setProfilePage(page);
+    window.scrollTo({top: 0});
+  };
+  const navigate: Navigate = (next, options = {}) => {
+    if (next === 'budget' && options.month) setBudgetMonth(options.month);
+    if (next === 'profile') setProfilePage(options.page ?? '');
+    setTab(next);
     window.scrollTo({top: 0});
   };
   const add = () => sheets.open(<EntrySheet date={tab === 'home' && home.mode === 'day' ? home.day : undefined} walletId={home.walletId || undefined} />, {full: true});
@@ -254,7 +272,7 @@ function Shell({store}: {store: Store}) {
       <main className="content" ref={mainRef}>
         <div key={`${tab}/${profilePage}`} ref={slotRef} className="screen-slot">
           {!store.loaded && tab !== 'profile' ? <LoadingScreen store={store} /> : <>
-            {tab === 'home' && <Home state={home} setState={next => setHome(current => ({...current, ...next}))} openProfile={() => select('profile')} />}
+            {tab === 'home' && <Home state={home} setState={next => setHome(current => ({...current, ...next}))} navigate={navigate} />}
             {tab === 'stats' && <Stats state={stats} setState={next => setStats(current => ({...current, ...next}))} />}
             {tab === 'accounts' && <Accounts />}
             {tab === 'budget' && <Budget month={budgetMonth} setMonth={setBudgetMonth} />}

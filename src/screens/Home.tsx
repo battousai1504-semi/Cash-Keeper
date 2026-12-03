@@ -1,13 +1,17 @@
-import {useMemo, useRef} from 'react';
-import {ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, Images, Inbox as InboxIcon, List, Plus, RotateCcw, Search} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  AlertCircle, ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CloudOff, Images, Inbox as InboxIcon, List, Plus, RotateCcw, Search, X,
+} from 'lucide-react';
 import type {Entry} from '../../shared/types';
 import {asDate, dateKey, daysInMonth, shiftDay, shiftMonth, weekStart} from '../../shared/dates';
+import {api} from '../lib/api';
+import {useSession} from '../session';
 import {WEEKDAYS, WEEKDAYS_STRIP, dayLabel, monthLabel, weekRangeLabel} from '../lib/format';
 import {compactMoney, money} from '../../shared/money';
-import {filterEntries, sortedWallets, totals, useStore} from '../store/hooks';
+import {budgetFor, filterEntries, sortedWallets, totals, useOnline, useStore} from '../store/hooks';
 import type {Store} from '../store/store';
 import {useSheets} from '../components/Sheet';
-import {Avatar, Empty, Segmented, WalletChips} from '../components/ui';
+import {Avatar, Empty, Segmented, WalletChips, useToast} from '../components/ui';
 import {GroupedEntries, PhotoCard} from '../components/entries';
 import {Photo} from '../components/Photo';
 import {EntrySheet} from '../sheets/EntrySheet';
@@ -53,7 +57,10 @@ function useSwipe(onSwipe: (direction: 1 | -1) => void) {
   };
 }
 
-export function Home({state, setState, openProfile}: {state: HomeState; setState: (next: Partial<HomeState>) => void; openProfile: () => void}) {
+/** Opens another tab from Home: the budget of a month, or a Profile page. */
+export type Navigate = (tab: 'budget' | 'profile', options?: {page?: string; month?: string}) => void;
+
+export function Home({state, setState, navigate}: {state: HomeState; setState: (next: Partial<HomeState>) => void; navigate: Navigate}) {
   const store = useStore();
   const sheets = useSheets();
   const month = state.day.slice(0, 7);
@@ -72,11 +79,12 @@ export function Home({state, setState, openProfile}: {state: HomeState; setState
   return (
     <div className="screen home">
       <header className="home-header">
-        <button type="button" className="greeting" onClick={openProfile}>
+        <button type="button" className="greeting" onClick={() => navigate('profile')}>
           <Avatar name={store.user.name} src={store.user.avatar} size={46} />
           <span><small>{greeting}</small><strong>{store.user.name}</strong></span>
         </button>
         <div className="header-actions">
+          <SyncChip />
           <button type="button" className="round-btn" aria-label={t('Ảnh giao dịch')} onClick={() => sheets.open(<GallerySheet month={month} walletId={walletId} />, {full: true})}><Images size={20} /></button>
           <button type="button" className="round-btn" aria-label={t('Tìm giao dịch')} onClick={() => sheets.open(<SearchSheet />, {full: true})}><Search size={20} /></button>
         </div>
@@ -86,6 +94,8 @@ export function Home({state, setState, openProfile}: {state: HomeState; setState
         <Segmented value={state.mode} onChange={mode => setState({mode})} options={[['day', t('Ngày')], ['month', t('Tháng')]]} size="small" />
       </div>
       <StatPair income={sum.income} expense={sum.expense} />
+      {!walletId && <BudgetStrip month={month} today={today} onOpen={() => navigate('budget', {month})} />}
+      <StartChecklist navigate={navigate} addEntry={() => sheets.open(<EntrySheet />, {full: true})} />
 
       {inbox.length > 0 && (
         <button type="button" className="inbox-banner" onClick={() => sheets.open(<InboxSheet />, {full: true})}>
@@ -229,5 +239,107 @@ function DayView({store, entries, state, setState, today, walletId}: {
           action={<button type="button" className="btn soft small" onClick={() => sheets.open(<EntrySheet date={state.day} walletId={walletId || undefined} />, {full: true})}><Plus size={16} /> {t('Thêm giao dịch')}</button>} />
       )}
     </>
+  );
+}
+
+/** Shown next to the header buttons only when changes cannot reach the server. */
+function SyncChip() {
+  const store = useStore();
+  const toast = useToast();
+  const online = useOnline();
+  const offline = !online || store.status === 'offline';
+  if (!offline && store.status !== 'error') return null;
+  const tell = () => {
+    void store.sync();
+    if (offline) {
+      toast(store.pending ? t('Đang ngoại tuyến. {n} thay đổi sẽ tự gửi khi có mạng.', {n: store.pending}) : t('Đang ngoại tuyến. Vẫn ghi được, sẽ tự đồng bộ khi có mạng.'), 'warn');
+    } else {
+      toast(t('Chưa đồng bộ được: {error}', {error: store.error}), 'error');
+    }
+  };
+  return (
+    <button type="button" className={`sync-chip ${offline ? 'offline' : 'error'}`} onClick={tell}
+      aria-label={offline ? t('Ngoại tuyến') : t('Lỗi đồng bộ')}>
+      {offline ? <CloudOff size={17} /> : <AlertCircle size={17} />}
+      {store.pending > 0 && <span>{store.pending}</span>}
+    </button>
+  );
+}
+
+/** One line of budget progress for the month on screen. Tapping it opens the Budget tab. */
+function BudgetStrip({month, today, onOpen}: {month: string; today: string; onOpen: () => void}) {
+  const store = useStore();
+  const limit = budgetFor(store, month)?.amount ?? 0;
+  if (limit <= 0) return null;
+  const spent = filterEntries(store, {month, type: 'expense'}).reduce((sum, entry) => sum + entry.amount, 0);
+  const percent = Math.round(spent / limit * 100);
+  const remaining = limit - spent;
+  const daysLeft = today.slice(0, 7) === month ? daysInMonth(month) - Number(today.slice(8)) + 1 : 0;
+  const tone = percent >= 100 ? 'over' : percent >= 80 ? 'warn' : '';
+  return (
+    <button type="button" className={`budget-strip ${tone}`} onClick={onOpen}>
+      <span className="budget-strip-top">
+        <strong>{t('Ngân sách')} · {percent}%</strong>
+        <span>
+          {remaining < 0 ? t('vượt {amount}', {amount: money(-remaining)})
+            : daysLeft ? t('còn {amount} · {perDay}/ngày', {amount: money(remaining), perDay: compactMoney(Math.floor(remaining / daysLeft))})
+            : t('còn {amount}', {amount: money(remaining)})}
+        </span>
+      </span>
+      <span className="bar"><i style={{width: `${Math.min(100, percent)}%`}} /></span>
+    </button>
+  );
+}
+
+const CHECKLIST_KEY = 'cashkeeper-checklist-hidden';
+const SHORTCUT_KEY = 'cashkeeper-shortcut-on';
+
+/** Getting-started steps for a new book. Hides itself when everything is done or the user closes it. */
+function StartChecklist({navigate, addEntry}: {navigate: Navigate; addEntry: () => void}) {
+  const store = useStore();
+  const session = useSession();
+  const [hidden, setHidden] = useState(() => localStorage.getItem(CHECKLIST_KEY) === session.user.id);
+  const [shortcut, setShortcut] = useState(() => localStorage.getItem(SHORTCUT_KEY) === session.user.id);
+  const steps = [
+    {done: store.list('entry').length > 0, title: t('Ghi khoản chi đầu tiên'), onClick: addEntry},
+    {done: store.list('budget').length > 0, title: t('Đặt ngân sách tháng'), onClick: () => navigate('budget')},
+    {done: shortcut, title: t('Cài quét nhanh chuyển khoản'), onClick: () => navigate('profile', {page: 'shortcut'})},
+    {done: !!session.user.hasRecovery, title: t('Tạo mã khôi phục'), onClick: () => navigate('profile', {page: 'account'})},
+  ];
+  const doneCount = steps.filter(step => step.done).length;
+  const visible = !hidden && doneCount < steps.length;
+
+  // Whether the quick-scan shortcut is set up lives on the server; ask once while the card is visible.
+  useEffect(() => {
+    if (!visible || shortcut) return;
+    let live = true;
+    api<{enabled: boolean}>('/api/shortcut').then(result => {
+      if (!live || !result.enabled) return;
+      localStorage.setItem(SHORTCUT_KEY, session.user.id);
+      setShortcut(true);
+    }, () => {});
+    return () => { live = false; };
+  }, [visible, shortcut, session.user.id]);
+
+  if (!visible) return null;
+  return (
+    <section className="card checklist">
+      <header>
+        <span><strong>{t('Bắt đầu với CashKeeper')}</strong><small>{t('{done}/{total} bước', {done: doneCount, total: steps.length})}</small></span>
+        <button type="button" className="round-btn small plain" aria-label={t('Ẩn')} onClick={() => {
+          localStorage.setItem(CHECKLIST_KEY, session.user.id);
+          setHidden(true);
+        }}><X size={18} /></button>
+      </header>
+      <span className="bar"><i style={{width: `${doneCount / steps.length * 100}%`}} /></span>
+      {/* Finished steps drop off so the card stays short and the calendar stays in view. */}
+      {steps.filter(step => !step.done).map(step => (
+        <button key={step.title} type="button" className="checklist-step" onClick={step.onClick}>
+          <span className="checklist-mark" />
+          <span>{step.title}</span>
+          <ChevronRight size={18} />
+        </button>
+      ))}
+    </section>
   );
 }

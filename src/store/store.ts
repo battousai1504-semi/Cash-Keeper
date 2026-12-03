@@ -1,5 +1,5 @@
 import {openDB, deleteDB, type DBSchema, type IDBPDatabase} from 'idb';
-import {KINDS, type Category, type Kind, type Member, type Mutation, type Profile, type PullResponse, type RecordMap, type Wallet} from '../../shared/types';
+import {KINDS, type Category, type Entry, type Kind, type Member, type Mutation, type Profile, type PullResponse, type RecordMap, type Wallet} from '../../shared/types';
 import {localize} from '../i18n';
 import {dueRecurring} from '../../shared/recurring';
 import {api, ApiError} from '../lib/api';
@@ -38,6 +38,8 @@ export class Store {
   private again = false;
   private localPhotoUrls = new Map<string, {full?: string; thumb?: string}>();
   onUnauthorized: () => void = () => {};
+  /** Called with the recurring transactions this device just wrote, so the user hears about them. */
+  onRecurring: (entries: Entry[]) => void = () => {};
 
   private constructor(public user: Profile, private db: IDBPDatabase<Schema>) {}
 
@@ -271,10 +273,12 @@ export class Store {
     const {entries, rules} = dueRecurring(this.list('recurring'));
     if (!rules.length) return false;
     const existing = this.data.entry;
+    const fresh = entries.filter(entry => !existing.has(entry.id)).map(entry => ({...entry, createdBy: this.user.id}));
     await this.commit([
-      ...entries.filter(entry => !existing.has(entry.id)).map(entry => ({kind: 'entry' as const, id: entry.id, data: {...entry, createdBy: this.user.id}})),
+      ...fresh.map(entry => ({kind: 'entry' as const, id: entry.id, data: entry})),
       ...rules.map(rule => ({kind: 'recurring' as const, id: rule.id, data: rule})),
     ]);
+    if (fresh.length) this.onRecurring(fresh);
     return true;
   }
   async destroy() {

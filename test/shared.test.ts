@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {parseReceipt, suggestCategoryName} from '../shared/receipt';
+import {findDuplicate, parseReceipt, suggestCategoryName} from '../shared/receipt';
 import {compactMoney, money, parseAmount} from '../shared/money';
 import {dueRecurring, nextOccurrence} from '../shared/recurring';
 import type {Recurring} from '../shared/types';
@@ -72,5 +72,21 @@ describe('search amounts', () => {
     expect(parseSearchAmount('2m')).toEqual({value: 2000000, exact: true});
     expect(parseSearchAmount('650')).toEqual({value: 650, exact: false});
     expect(parseSearchAmount('phở')).toBeNull();
+  });
+});
+
+describe('repeat scan detection', () => {
+  const at = new Date(2026, 11, 3, 12, 0).getTime();
+  it('matches the same amount on the same day or within three hours', () => {
+    const items = [
+      {kind: 'entry' as const, amount: 59000, date: '2026-12-03', time: '08:00', createdAt: at - 5 * 3600_000},
+      {kind: 'entry' as const, amount: 59000, date: '2026-12-01', createdAt: at - 2 * 86400_000},
+      {kind: 'inbox' as const, amount: 120000, date: '', createdAt: at - 3600_000},
+    ];
+    expect(findDuplicate(items, 59000, '2026-12-03', at)?.time).toBe('08:00');
+    expect(findDuplicate(items, 120000, '2026-12-03', at)?.kind).toBe('inbox');
+    expect(findDuplicate(items, 59000, '2026-12-02', at)).toBeUndefined();
+    expect(findDuplicate(items, 0, '2026-12-03', at)).toBeUndefined();
+    expect(findDuplicate(items, 60000, '2026-12-03', at)).toBeUndefined();
   });
 });

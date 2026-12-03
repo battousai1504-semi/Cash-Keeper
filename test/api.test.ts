@@ -154,6 +154,30 @@ describe('quick capture shortcut', () => {
     });
   }
 
+  it('lists recent items for repeat-scan warnings and lets a repeat be discarded', async () => {
+    const {call, signup} = setup();
+    const an = await signup('An', 'an@example.com');
+    const {url} = await (await call('/api/shortcut', {method: 'POST', cookie: an.cookie})).json() as {url: string};
+    const path = new URL(url).pathname + new URL(url).search;
+    const scan = async () => {
+      const form = new FormData();
+      form.append('text', 'Chuyển tiền thành công\nSố tiền\n45.000 VND');
+      form.append('photo', new File([PNG], 'shot.png', {type: 'image/png'}));
+      const link = new URL(await (await call(path, {method: 'POST', body: form})).text());
+      return {id: link.pathname.slice(3), key: link.hash.slice(1)};
+    };
+    const first = await scan();
+    const second = await scan();
+    const view = await (await call(`/api/quick/${second.id}`, {headers: {'x-quick-key': second.key}})).json() as {recent: {kind: string; amount: number}[]};
+    expect(view.recent).toEqual([expect.objectContaining({kind: 'inbox', amount: 45000})]);
+
+    expect((await call(`/api/quick/${second.id}`, {method: 'DELETE', headers: {'x-quick-key': 'x'.repeat(43)}})).status).toBe(404);
+    expect((await call(`/api/quick/${second.id}`, {method: 'DELETE', headers: {'x-quick-key': second.key}})).status).toBe(200);
+    const pulled = await (await call('/api/sync?since=0', {cookie: an.cookie})).json() as {records: {kind: string; id: string; data: unknown}[]};
+    expect(pulled.records.filter(record => record.kind === 'inbox' && record.data).map(record => record.id)).toEqual([first.id]);
+    expect((await call(`/api/quick/${second.id}`, {headers: {'x-quick-key': second.key}})).status).toBe(404);
+  });
+
   it('rejects unknown or revoked tokens', async () => {
     const {call, signup} = setup();
     const an = await signup('An', 'an@example.com');

@@ -1,10 +1,10 @@
-import {useEffect, useState, type ReactNode} from 'react';
+import type {ReactNode} from 'react';
 import {
   ChevronLeft, ChevronRight, Cloud, CloudOff, Download, FileSpreadsheet, HandCoins, KeyRound, Languages, LogOut, Palette, PiggyBank,
   QrCode, Repeat, ShieldAlert, Tags, TrendingUp, Zap, Camera,
 } from 'lucide-react';
 import {InviteQrSheet} from '../sheets/InviteQrSheet';
-import {useStore} from '../store/hooks';
+import {useOnline, useStore} from '../store/hooks';
 import {useSession} from '../session';
 import {useSheets} from '../components/Sheet';
 import {Avatar, useActions, useConfirm, useToast} from '../components/ui';
@@ -53,13 +53,7 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
   const toast = useToast();
   const confirm = useConfirm();
   const actions = useActions();
-  const [online, setOnline] = useState(navigator.onLine);
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    addEventListener('online', update);
-    addEventListener('offline', update);
-    return () => { removeEventListener('online', update); removeEventListener('offline', update); };
-  }, []);
+  const online = useOnline();
 
   if (page && PAGES[page]) {
     return (

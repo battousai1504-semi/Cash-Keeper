@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {getCookie, setCookie, deleteCookie} from 'hono/cookie';
 import type {Entry, Inbox, Profile} from '../shared/types';
-import {parseReceipt} from '../shared/receipt';
+import {parseReceipt, type RecentItem} from '../shared/receipt';
 import {validRecord, ID_PATTERN} from '../shared/validate';
 import {dateKey, isDateKey} from '../shared/dates';
 import {
@@ -354,7 +354,26 @@ app.get('/quick/:id', async c => {
     .bind(link.book_id).all<{kind: string; data: string}>();
   const parse = (kind: string) => results.filter(row => row.kind === kind).map(row => JSON.parse(row.data));
   const user = await c.env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(link.user_id).first<{name: string}>();
-  return c.json({inbox, wallets: parse('wallet'), categories: parse('category'), userName: user?.name ?? ''});
+  // Transactions and screenshots from the last few days, so the page can warn about a repeat scan.
+  const {results: recentRows} = await c.env.DB.prepare(`SELECT kind, data FROM records WHERE book_id = ? AND kind IN ('entry', 'inbox')
+    AND id != ? AND data IS NOT NULL AND updated_at > ? ORDER BY updated_at DESC LIMIT 300`)
+    .bind(link.book_id, inbox.id, now() - 3 * 86400_000).all<{kind: 'entry' | 'inbox'; data: string}>();
+  const recent: RecentItem[] = recentRows.map(row => {
+    const item = JSON.parse(row.data) as Partial<Entry & Inbox>;
+    return {kind: row.kind, amount: item.amount, date: item.date, time: item.time, note: item.note, categoryId: item.categoryId, createdAt: Number(item.createdAt) || 0};
+  });
+  return c.json({inbox, wallets: parse('wallet'), categories: parse('category'), userName: user?.name ?? '', recent});
+});
+
+/** Throws the screenshot away without recording it, for example a repeat scan. */
+app.delete('/quick/:id', async c => {
+  const {link, inbox} = await quickLink(c);
+  if (inbox) {
+    await applyMutations(c.env.DB, link.book_id, link.user_id, [{kind: 'inbox', id: inbox.id, data: null}]);
+    if (inbox.photoId) await deletePhoto(c.env, link.book_id, inbox.photoId);
+  }
+  await c.env.DB.prepare('DELETE FROM quick_links WHERE id = ?').bind(link.id).run();
+  return c.json({ok: true});
 });
 
 app.get('/quick/:id/photo', async c => {

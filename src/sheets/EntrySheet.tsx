@@ -3,16 +3,18 @@ import {Camera, ImagePlus, Plus, RefreshCw, ScanText, Trash2, X} from 'lucide-re
 import type {Category, Entry, EntryType} from '../../shared/types';
 import {dateKey, timeKey} from '../../shared/dates';
 import {money, formatNumber} from '../../shared/money';
-import {suggestCategoryName, fold} from '../../shared/receipt';
-import {useStore, sortedCategories, sortedWallets, defaultWallet, rankCategories, uid} from '../store/hooks';
+import {findDuplicate, suggestCategoryName, fold, type RecentItem} from '../../shared/receipt';
+import {DuplicateNotice} from '../components/DuplicateNotice';
+import {useStore, sortedCategories, sortedWallets, defaultWallet, rankCategories, uid, budgetWarning} from '../store/hooks';
 import type {Store} from '../store/store';
 import {SheetHeader, useChanged, useCloseSheet, useDiscardGuard, useRequestClose, useSheets} from '../components/Sheet';
-import {CategoryIcon, Segmented, WalletChips, useConfirm, useToast} from '../components/ui';
+import {CategoryIcon, Segmented, WalletChips, useToast} from '../components/ui';
 import {Keypad} from '../components/Keypad';
 import {Photo} from '../components/Photo';
 import {pickImage, preparePhoto} from '../lib/image';
 import {readReceipt} from '../lib/ocr';
 import {CategoryEditor} from './CategoryEditor';
+import {useRemoveWithUndo} from '../store/undo';
 import {t} from '../i18n';
 
 export interface EntrySheetProps {
@@ -29,6 +31,14 @@ function guessFromText(categories: Category[], text: string): Category | undefin
   return hints.length ? categories.find(category => hints.some(hint => fold(category.name).includes(fold(hint)))) : undefined;
 }
 
+function recentItems(store: Store, skipId: string): RecentItem[] {
+  const since = Date.now() - 3 * 86400_000;
+  return [
+    ...store.list('entry').filter(entry => entry.createdAt > since || (store.meta('entry', entry.id)?.updatedAt ?? 0) > since).map(entry => ({...entry, kind: 'entry' as const})),
+    ...store.list('inbox').filter(item => item.id !== skipId).map(item => ({...item, kind: 'inbox' as const})),
+  ];
+}
+
 function initialCategory(store: Store, type: EntryType, note: string): string {
   const ranked = rankCategories(store, type);
   return (note && guessFromText(ranked, note) || ranked[0])?.id ?? '';
@@ -40,7 +50,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
   const cancel = useRequestClose();
   const sheets = useSheets();
   const toast = useToast();
-  const confirm = useConfirm();
+  const removeWithUndo = useRemoveWithUndo();
   const existing = store.get('entry', entryId);
   const inbox = store.get('inbox', inboxId);
   const initial = useRef(existing ?? null);
@@ -161,7 +171,10 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
       ]);
       const old = initial.current?.photoId;
       if (old && old !== nextPhotoId) store.deletePhoto(old);
-      toast(existing ? t('Đã lưu thay đổi') : t('Đã ghi {amount}', {amount: money(amount)}));
+      const saved = existing ? t('Đã lưu thay đổi') : t('Đã ghi {amount}', {amount: money(amount)});
+      const warning = budgetWarning(store, entry, initial.current);
+      if (warning) toast(`${saved}\n${warning}`, 'warn');
+      else toast(saved);
       close();
     } catch (error) {
       toast(error instanceof Error ? error.message : t('Không lưu được.'), 'error');
@@ -170,12 +183,14 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
   };
 
   const remove = async () => {
-    if (!existing || !await confirm(t('Xóa giao dịch?'), t('Giao dịch và ảnh đính kèm sẽ bị xóa khỏi sổ.'))) return;
-    await store.remove('entry', existing.id);
-    store.deletePhoto(existing.photoId);
-    toast(t('Đã xóa giao dịch'));
+    if (!existing) return;
+    setSaving(true);
     close();
+    await removeWithUndo([{kind: 'entry', id: existing.id}], t('Đã xóa giao dịch'), [existing.photoId]);
   };
+
+  // A screenshot from the shortcut may repeat something already recorded.
+  const duplicate = inbox ? findDuplicate(recentItems(store, inbox.id), amount, day, inbox.createdAt) : undefined;
 
   const preview = newPhoto?.url ?? store.photoUrl(photoId, 'thumb');
   const title = existing ? t('Sửa giao dịch') : inbox ? t('Phân loại ảnh') : type === 'income' ? t('Khoản thu mới') : t('Khoản chi mới');
@@ -199,6 +214,13 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
           <span className="amount-unit">{t('đ')}</span>
           {keypad && <span className="caret" />}
         </button>
+
+        {duplicate && <DuplicateNotice item={duplicate} categories={store.list('category')} onDiscard={async () => {
+          if (!inbox) return;
+          setSaving(true);
+          close();
+          await removeWithUndo([{kind: 'inbox', id: inbox.id}], t('Đã bỏ ảnh'), [inbox.photoId]);
+        }} />}
 
         <div className="photo-slot">
           {preview ? (

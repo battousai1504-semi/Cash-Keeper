@@ -4,7 +4,8 @@ import {money} from '../../shared/money';
 import {longDayLabel} from '../lib/format';
 import {useStore} from '../store/hooks';
 import {useCloseSheet, useSheets} from '../components/Sheet';
-import {useConfirm, useToast} from '../components/ui';
+import {useToast} from '../components/ui';
+import {useRemoveWithUndo} from '../store/undo';
 import {WalletGlyph} from '../components/glyphs';
 import {Photo} from '../components/Photo';
 import {shareEntry} from '../lib/share';
@@ -17,7 +18,7 @@ export function EntryDetail({id, ids}: {id: string; ids?: string[]}) {
   const close = useCloseSheet();
   const sheets = useSheets();
   const toast = useToast();
-  const confirm = useConfirm();
+  const removeWithUndo = useRemoveWithUndo();
   const [currentId, setCurrentId] = useState(id);
   const [zoom, setZoom] = useState(false);
   const entry = store.get('entry', currentId);
@@ -32,11 +33,8 @@ export function EntryDetail({id, ids}: {id: string; ids?: string[]}) {
   const photo = store.photoUrl(entry.photoId, 'full');
 
   const remove = async () => {
-    if (!await confirm(t('Xóa giao dịch?'), t('Giao dịch và ảnh đính kèm sẽ bị xóa khỏi sổ.'))) return;
-    await store.remove('entry', entry.id);
-    store.deletePhoto(entry.photoId);
-    toast(t('Đã xóa giao dịch'));
     close();
+    await removeWithUndo([{kind: 'entry', id: entry.id}], t('Đã xóa giao dịch'), [entry.photoId]);
   };
   const share = async () => {
     try {
@@ -48,7 +46,7 @@ export function EntryDetail({id, ids}: {id: string; ids?: string[]}) {
 
   return (
     <div className="detail">
-      <div className={`detail-hero ${photo ? 'has-photo' : ''}`} style={{'--c': category?.color ?? '#8E8E93'} as React.CSSProperties}>
+      <div className={`detail-hero ${photo ? 'has-photo' : ''} ${list.length > 1 && index >= 0 ? 'has-nav' : ''}`} style={{'--c': category?.color ?? '#8E8E93'} as React.CSSProperties}>
         {photo ? <button type="button" className="detail-photo" onClick={() => setZoom(true)}><Photo src={photo} alt={t('Ảnh giao dịch')} /></button>
           : <span className="detail-emoji">{category?.emoji ?? '✨'}</span>}
         <button type="button" className="round-btn detail-close" aria-label={t('Đóng')} onClick={close}><X size={20} /></button>

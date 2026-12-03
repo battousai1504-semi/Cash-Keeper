@@ -1,5 +1,6 @@
 // Extracts amount, date, time and note from text read off a receipt or a bank transfer screenshot.
 // The text can come from iOS Live Text (Shortcuts "Extract Text from Image") or from Tesseract.
+import {dateKey} from './dates';
 
 export interface ReceiptResult {
   amount: number | null;
@@ -161,4 +162,18 @@ const HINTS: [RegExp, string[]][] = [
 export function suggestCategoryName(text: string): string[] {
   const folded = fold(text);
   return HINTS.filter(([pattern]) => pattern.test(folded)).flatMap(([, names]) => names);
+}
+
+/** A recent transaction or pending screenshot, as the quick-scan page sees it. */
+export interface RecentItem {kind: 'entry' | 'inbox'; amount?: number | null; date?: string; time?: string; note?: string; categoryId?: string; createdAt: number}
+
+/**
+ * The transaction a new screenshot most likely repeats: same amount, and the same day
+ * or saved within three hours of it (running the shortcut twice, or typing it in by hand first).
+ */
+export function findDuplicate(items: RecentItem[], amount: number, date: string, createdAt: number): RecentItem | undefined {
+  if (!amount) return undefined;
+  return items
+    .filter(item => item.amount === amount && ((item.date || dateKey(new Date(item.createdAt))) === date || Math.abs(item.createdAt - createdAt) < 3 * 3600_000))
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
 }

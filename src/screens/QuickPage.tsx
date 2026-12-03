@@ -1,18 +1,19 @@
 import {useEffect, useMemo, useState} from 'react';
-import {CheckCircle2, ScanText} from 'lucide-react';
+import {CheckCircle2, ScanText, Trash2} from 'lucide-react';
 import type {Category, EntryType, Inbox, Wallet} from '../../shared/types';
 import {dateKey} from '../../shared/dates';
 import {longDayLabel} from '../lib/format';
 import {money, formatNumber} from '../../shared/money';
-import {fold, suggestCategoryName} from '../../shared/receipt';
+import {findDuplicate, fold, suggestCategoryName, type RecentItem} from '../../shared/receipt';
 import {api} from '../lib/api';
 import {preparePhoto} from '../lib/image';
 import {readReceipt} from '../lib/ocr';
 import {CategoryIcon, Segmented, WalletChips} from '../components/ui';
 import {Keypad} from '../components/Keypad';
+import {DuplicateNotice} from '../components/DuplicateNotice';
 import {localize, t} from '../i18n';
 
-interface QuickData {inbox?: Inbox; wallets?: Wallet[]; categories?: Category[]; userName?: string; done?: boolean}
+interface QuickData {inbox?: Inbox; wallets?: Wallet[]; categories?: Category[]; userName?: string; done?: boolean; recent?: RecentItem[]}
 
 /**
  * Opened in Safari by the iOS shortcut right after a screenshot. The link carries a one-time key,
@@ -34,7 +35,7 @@ export function QuickPage() {
   const [note, setNote] = useState('');
   const [keypad, setKeypad] = useState(false);
   const [scan, setScan] = useState('');
-  const [state, setState] = useState<'edit' | 'saving' | 'saved'>('edit');
+  const [state, setState] = useState<'edit' | 'saving' | 'saved' | 'discarded'>('edit');
 
   useEffect(() => {
     if (!key) { setError(t('Liên kết thiếu mã. Hãy chạy lại phím tắt.')); return; }
@@ -108,6 +109,26 @@ export function QuickPage() {
     }
   };
 
+  const discard = async () => {
+    setState('saving');
+    try {
+      await api(`/api/quick/${encodeURIComponent(id)}`, {method: 'DELETE', headers});
+      setState('discarded');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : t('Không bỏ được ảnh.'));
+      setState('edit');
+    }
+  };
+
+  if (state === 'discarded') {
+    return (
+      <div className="quick done">
+        <Trash2 size={64} className="muted" />
+        <h1>{t('Đã bỏ ảnh này')}</h1>
+        <p className="muted">{t('Không có gì được ghi thêm vào sổ. Bạn có thể đóng tab này.')}</p>
+      </div>
+    );
+  }
   if (state === 'saved' || data?.done) {
     const category = data?.categories?.find(item => item.id === categoryId);
     return (
@@ -119,6 +140,7 @@ export function QuickPage() {
       </div>
     );
   }
+  const duplicate = data?.inbox && data.recent ? findDuplicate(data.recent, amount, date, data.inbox.createdAt) : undefined;
   if (error && !data) return <div className="quick done"><h1>{t('Không mở được')}</h1><p className="muted">{error}</p></div>;
   if (!data?.inbox) return <div className="quick done"><div className="spinner" /><p className="muted">{t('Đang tải ảnh chuyển khoản…')}</p></div>;
 
@@ -131,6 +153,7 @@ export function QuickPage() {
       <div className="quick-body" onClick={event => { if (!(event.target as HTMLElement).closest('.amount-display, .keypad')) setKeypad(false); }}>
         {photo && <div className="quick-photo"><img src={photo} alt={t('Ảnh chuyển khoản')} /></div>}
         {scan && <p className="scan-status busy"><ScanText size={16} /> {scan}</p>}
+        {duplicate && <DuplicateNotice item={duplicate} categories={data.categories ?? []} busy={state === 'saving'} onDiscard={discard} />}
         <Segmented value={type} onChange={setType} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
         <button type="button" className={`amount-display ${type} ${keypad ? 'editing' : ''}`} onClick={() => setKeypad(true)}>
           <span className="amount-sign">{type === 'income' ? '+' : '−'}</span>
