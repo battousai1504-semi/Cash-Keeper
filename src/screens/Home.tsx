@@ -3,7 +3,7 @@ import {
   AlertCircle, ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CloudOff, Images, Inbox as InboxIcon, List, Plus, RotateCcw, Search, X,
 } from 'lucide-react';
 import type {Entry} from '../../shared/types';
-import {asDate, dateKey, daysInMonth, shiftDay, shiftMonth, weekStart} from '../../shared/dates';
+import {asDate, dateKey, daysInMonth, shiftDay, shiftMonth, streak, weekStart} from '../../shared/dates';
 import {api} from '../lib/api';
 import {useSession} from '../session';
 import {WEEKDAYS, WEEKDAYS_STRIP, dayLabel, monthLabel, weekRangeLabel} from '../lib/format';
@@ -91,6 +91,7 @@ export function Home({state, setState, navigate}: {state: HomeState; setState: (
       </header>
 
       <div className="home-period">
+        <StreakPill />
         <Segmented value={state.mode} onChange={mode => setState({mode})} options={[['day', t('Ngày')], ['month', t('Tháng')]]} size="small" />
       </div>
       <StatPair income={sum.income} expense={sum.expense} />
@@ -341,5 +342,25 @@ function StartChecklist({navigate, addEntry}: {navigate: Navigate; addEntry: () 
         </button>
       ))}
     </section>
+  );
+}
+
+/** Days in a row with something recorded. Recurring entries the app wrote by itself do not count. */
+function StreakPill() {
+  const store = useStore();
+  const toast = useToast();
+  const today = dateKey();
+  const run = useMemo(() => streak(store.list('entry').filter(entry => !entry.recurringId).map(entry => entry.date), today),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store.revision, today]);
+  if (run.current < 1) return null;
+  const explain = () => toast(run.today
+    ? t('{n} ngày liên tiếp có ghi chép. Kỷ lục: {best} ngày.', {n: run.current, best: run.best})
+    : t('Ghi một khoản hôm nay để giữ chuỗi {n} ngày. Kỷ lục: {best} ngày.', {n: run.current, best: run.best}));
+  return (
+    <button type="button" className={`streak-pill ${run.today ? '' : 'pending'}`} onClick={explain}
+      aria-label={t('{n} ngày liên tiếp', {n: run.current})}>
+      <span aria-hidden="true">🔥</span> {t('{n} ngày', {n: run.current})}
+    </button>
   );
 }

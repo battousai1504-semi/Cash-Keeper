@@ -20,6 +20,7 @@ import {Budget} from './screens/Budget';
 import {Profile} from './screens/Profile';
 import {EntrySheet} from './sheets/EntrySheet';
 import {t} from './i18n';
+import {refreshPush} from './lib/push';
 
 type Phase = {name: 'loading'} | {name: 'auth'; notice?: string} | {name: 'ready'; store: Store};
 
@@ -182,6 +183,27 @@ function Shell({store}: {store: Store}) {
     setTab(next);
     window.scrollTo({top: 0});
   };
+  // Opened from a notification: "?add=1" starts a new transaction, "?tab=budget" shows the budget.
+  const openIntent = useRef<(url: string) => void>(() => {});
+  openIntent.current = (url: string) => {
+    const params = new URL(url, location.origin).searchParams;
+    if (params.get('tab') === 'budget') navigate('budget', {month: dateKey().slice(0, 7)});
+    if (params.has('add')) {
+      setTab('home');
+      sheets.open(<EntrySheet />, {full: true});
+    }
+  };
+  useEffect(() => {
+    if (/[?&](add|tab)=/.test(location.search)) {
+      openIntent.current(location.href);
+      history.replaceState(null, '', '/');
+    }
+    const onMessage = (event: MessageEvent) => { if (event.data?.type === 'open') openIntent.current(event.data.url); };
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    void refreshPush();
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+  }, []);
+
   const add = () => sheets.open(<EntrySheet date={tab === 'home' && home.mode === 'day' ? home.day : undefined} walletId={home.walletId || undefined} />, {full: true});
 
   // Inside a profile sub-page, swiping from left to right goes back, following the finger like iOS.

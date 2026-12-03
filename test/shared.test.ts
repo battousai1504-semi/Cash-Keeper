@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {findDuplicate, parseReceipt, suggestCategoryName} from '../shared/receipt';
 import {compactMoney, money, parseAmount} from '../shared/money';
 import {dueRecurring, nextOccurrence} from '../shared/recurring';
+import {streak} from '../shared/dates';
 import type {Recurring} from '../shared/types';
 
 describe('receipt parser', () => {
@@ -88,5 +89,15 @@ describe('repeat scan detection', () => {
     expect(findDuplicate(items, 59000, '2026-12-02', at)).toBeUndefined();
     expect(findDuplicate(items, 0, '2026-12-03', at)).toBeUndefined();
     expect(findDuplicate(items, 60000, '2026-12-03', at)).toBeUndefined();
+  });
+});
+
+describe('logging streak', () => {
+  it('counts consecutive days, keeps the run alive until a whole day is missed', () => {
+    const days = ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-30', '2026-12-01', '2026-12-02'];
+    expect(streak(days, '2026-12-02')).toEqual({current: 3, best: 4, today: true});
+    expect(streak(days, '2026-12-03')).toEqual({current: 3, best: 4, today: false});
+    expect(streak(days, '2026-12-04').current).toBe(0);
+    expect(streak([], '2026-12-04')).toEqual({current: 0, best: 0, today: false});
   });
 });

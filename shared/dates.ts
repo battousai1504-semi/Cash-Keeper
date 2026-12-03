@@ -37,3 +37,25 @@ export function daysInMonth(month: string): number {
 export function weekStart(key: string): string {
   return shiftDay(key, -((asDate(key).getDay() + 6) % 7));
 }
+
+/**
+ * Days in a row with at least one transaction. The current run still counts while today is
+ * empty (it ends only when a whole day is skipped). Returns the current and the longest run.
+ */
+export function streak(days: Iterable<string>, today: string): {current: number; best: number; today: boolean} {
+  const set = new Set(days);
+  const sorted = [...set].sort();
+  let best = 0, run = 0, previous = '';
+  for (const day of sorted) {
+    run = previous && shiftDay(previous, 1) === day ? run + 1 : 1;
+    best = Math.max(best, run);
+    previous = day;
+  }
+  let current = 0;
+  let cursor = set.has(today) ? today : shiftDay(today, -1);
+  while (set.has(cursor)) {
+    current++;
+    cursor = shiftDay(cursor, -1);
+  }
+  return {current, best, today: set.has(today)};
+}

@@ -1,11 +1,12 @@
 import {useState} from 'react';
 import {Check, Moon, Smartphone, Sun} from 'lucide-react';
-import {ACCENTS, applyTheme, getTheme, type ThemeMode} from '../../lib/theme';
+import {ACCENTS, applyTheme, getTheme, type Theme, type ThemeMode} from '../../lib/theme';
+import {Toggle} from '../../components/ui';
 import {t} from '../../i18n';
 
 export function ThemePage() {
   const [theme, setTheme] = useState(getTheme());
-  const update = (next: Partial<{mode: ThemeMode; accent: string}>) => {
+  const update = (next: Partial<Theme>) => {
     applyTheme(next);
     setTheme(getTheme());
   };
@@ -29,6 +30,12 @@ export function ThemePage() {
           </button>
         ))}
       </div>
+      <h2 className="group-title">{t('Cỡ chữ')}</h2>
+      <div className="toggle-row">
+        <span>{t('Chữ lớn hơn')}</span>
+        <Toggle checked={theme.text === 'large'} onChange={value => update({text: value ? 'large' : 'normal'})} label={t('Chữ lớn hơn')} />
+      </div>
+      <p className="muted small">{t('Phóng to chữ nhỏ như ghi chú, ngày giờ và nhãn để dễ đọc hơn.')}</p>
       <p className="muted small">{t('Giao diện lưu riêng trên từng máy.')}</p>
     </div>
   );

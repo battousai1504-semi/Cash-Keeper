@@ -5,7 +5,7 @@ import {dateKey, timeKey} from '../../shared/dates';
 import {money, formatNumber} from '../../shared/money';
 import {findDuplicate, suggestCategoryName, fold, type RecentItem} from '../../shared/receipt';
 import {DuplicateNotice} from '../components/DuplicateNotice';
-import {useStore, sortedCategories, sortedWallets, defaultWallet, rankCategories, uid, budgetWarning} from '../store/hooks';
+import {useStore, sortedCategories, sortedWallets, defaultWallet, rankCategories, uid, budgetWarning, quickAmounts} from '../store/hooks';
 import type {Store} from '../store/store';
 import {SheetHeader, useChanged, useCloseSheet, useDiscardGuard, useRequestClose, useSheets} from '../components/Sheet';
 import {CategoryIcon, Segmented, WalletChips, useToast} from '../components/ui';
@@ -74,6 +74,9 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store.revision, type]);
   const categories = sortedCategories(store, type);
+  const quick = useMemo(() => quickAmounts(store, type, categoryId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store.revision, type, categoryId]);
   const wallets = sortedWallets(store);
 
   // Ask before throwing away a new transaction or unsaved edits. Inbox items stay in the inbox anyway.
@@ -291,7 +294,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
       </div>
 
       {keypad && (
-        <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={save}
+        <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={save} amounts={quick}
           doneLabel={amount ? t('Lưu {amount}', {amount: money(amount)}) : t('Lưu')} />
       )}
     </div>

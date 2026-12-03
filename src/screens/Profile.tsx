@@ -1,6 +1,6 @@
 import type {ReactNode} from 'react';
 import {
-  ChevronLeft, ChevronRight, Cloud, CloudOff, Download, FileSpreadsheet, HandCoins, KeyRound, Languages, LogOut, Palette, PiggyBank,
+  Bell, ChevronLeft, ChevronRight, Cloud, CloudOff, Download, FileSpreadsheet, HandCoins, KeyRound, Languages, LogOut, Palette, PiggyBank,
   QrCode, Repeat, ShieldAlert, Tags, TrendingUp, Zap, Camera,
 } from 'lucide-react';
 import {InviteQrSheet} from '../sheets/InviteQrSheet';
@@ -15,8 +15,9 @@ import {timeOfDay} from '../lib/format';
 import {lang, setLang, t} from '../i18n';
 import type {Profile as ProfileType} from '../../shared/types';
 import {ShortcutPage} from './profile/Shortcut';
+import {NotificationsPage} from './profile/Notifications';
 import {ThemePage} from './profile/Theme';
-import {DataPage, exportExcel} from './profile/Data';
+import {DataPage, ExportSheet} from './profile/Data';
 import {AccountPage} from './profile/Account';
 import {SavingsPage} from '../tools/Savings';
 import {DebtsPage} from '../tools/Debts';
@@ -25,6 +26,7 @@ import {InvestmentsPage} from '../tools/Investments';
 
 const PAGES: Record<string, {title: string; render: () => ReactNode}> = {
   shortcut: {title: t('Quét nhanh chuyển khoản'), render: () => <ShortcutPage />},
+  notifications: {title: t('Thông báo'), render: () => <NotificationsPage />},
   theme: {title: t('Giao diện'), render: () => <ThemePage />},
   data: {title: t('Sao lưu & dữ liệu'), render: () => <DataPage />},
   account: {title: t('Tài khoản'), render: () => <AccountPage />},
@@ -114,6 +116,7 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
 
       <div className="settings-group">
         <Row icon={<Zap size={18} />} color="#FF9F0A" title={t('Quét nhanh chuyển khoản')} onClick={() => setPage('shortcut')} />
+        <Row icon={<Bell size={18} />} color="#FF453A" title={t('Thông báo')} onClick={() => setPage('notifications')} />
         <Row icon={<QrCode size={18} />} color="#0A84FF" title={t('Chia sẻ app')} onClick={() => sheets.open(<InviteQrSheet />, {full: true})} />
       </div>
 
@@ -134,7 +137,7 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
 
       <h2 className="group-title">{t('Dữ liệu')}</h2>
       <div className="settings-group">
-        <Row icon={<FileSpreadsheet size={18} />} color="#1FA347" title={t('Xuất Excel')} onClick={() => exportExcel(store).then(() => toast(t('Đã tạo file Excel')), error => toast(String(error.message ?? error), 'error'))} />
+        <Row icon={<FileSpreadsheet size={18} />} color="#1FA347" title={t('Xuất Excel')} onClick={() => sheets.open(<ExportSheet />, {full: true})} />
         <Row icon={<Download size={18} />} color="#8E8E93" title={t('Sao lưu & khôi phục')} onClick={() => setPage('data')} />
       </div>
 

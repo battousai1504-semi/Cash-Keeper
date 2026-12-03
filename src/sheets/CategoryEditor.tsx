@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {ImagePlus, Trash2} from 'lucide-react';
+import {ArrowDown, ArrowUp, ImagePlus, Merge, Trash2} from 'lucide-react';
 import type {Category, EntryType} from '../../shared/types';
 import {useStore, sortedCategories, uid} from '../store/hooks';
 import {SheetHeader, useCloseSheet, useSheets, useRequestClose, useDiscardGuard, useChanged} from '../components/Sheet';
@@ -13,6 +13,7 @@ export function CategoryEditor({categoryId, type: initialType = 'expense', onSav
   const close = useCloseSheet();
   const toast = useToast();
   const confirm = useConfirm();
+  const sheets = useSheets();
   const existing = store.get('category', categoryId);
   const [name, setName] = useState(existing?.name ?? '');
   const [type, setType] = useState<EntryType>(existing?.type ?? initialType);
@@ -58,7 +59,7 @@ export function CategoryEditor({categoryId, type: initialType = 'expense', onSav
   const remove = async () => {
     if (!existing) return;
     if (used || store.list('recurring').some(rule => rule.categoryId === existing.id)) {
-      return toast(t('Danh mục đang có giao dịch. Hãy chuyển giao dịch sang danh mục khác trước.'), 'error');
+      return toast(t('Danh mục đang có giao dịch. Dùng “Gộp vào danh mục khác” để chuyển giao dịch rồi xóa.'), 'error');
     }
     if (sortedCategories(store, existing.type).length <= 1) return toast(t('Cần giữ ít nhất một danh mục.'), 'error');
     if (!await confirm(t('Xóa danh mục?'), t('“{name}” sẽ bị xóa.', {name: existing.name}))) return;
@@ -98,7 +99,58 @@ export function CategoryEditor({categoryId, type: initialType = 'expense', onSav
             ))}
           </div>
         </section>
+        {existing && sortedCategories(store, existing.type).length > 1 && (
+          <button type="button" className="btn soft" onClick={() => sheets.open(<MergePicker sourceId={existing.id} onMerged={close} />, {full: true})}>
+            <Merge size={18} /> {t('Gộp vào danh mục khác')}
+          </button>
+        )}
         {existing && <button type="button" className="danger-row" onClick={remove}><Trash2 size={18} /> {t('Xóa danh mục')}</button>}
+      </div>
+    </div>
+  );
+}
+
+/** Moves every transaction, recurring rule and limit of one category into another, then removes it. */
+function MergePicker({sourceId, onMerged}: {sourceId: string; onMerged: () => void}) {
+  const store = useStore();
+  const close = useCloseSheet();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const source = store.get('category', sourceId);
+  if (!source) return null;
+  const targets = sortedCategories(store, source.type).filter(category => category.id !== sourceId);
+  const entries = store.list('entry').filter(entry => entry.categoryId === sourceId);
+  const merge = async (targetId: string) => {
+    const target = store.get('category', targetId);
+    if (!target) return;
+    const ok = await confirm(t('Gộp vào “{name}”?', {name: target.name}),
+      t('{n} giao dịch của “{from}” sẽ chuyển sang “{to}”, kể cả giao dịch định kỳ. Hạn mức riêng của “{from}” bị xóa, sau đó “{from}” bị xóa.', {n: entries.length, from: source.name, to: target.name}),
+      t('Gộp'));
+    if (!ok) return;
+    await store.commit([
+      ...entries.map(entry => ({kind: 'entry' as const, id: entry.id, data: {...store.data.entry.get(entry.id)!, categoryId: targetId}})),
+      ...store.list('recurring').filter(rule => rule.categoryId === sourceId)
+        .map(rule => ({kind: 'recurring' as const, id: rule.id, data: {...rule, categoryId: targetId}})),
+      ...store.list('budget').filter(budget => budget.categoryId === sourceId).map(budget => ({kind: 'budget' as const, id: budget.id, data: null})),
+      {kind: 'category', id: sourceId, data: null},
+    ]);
+    toast(t('Đã gộp {n} giao dịch vào {name}', {n: entries.length, name: target.name}));
+    close();
+    onMerged();
+  };
+  return (
+    <div className="editor">
+      <SheetHeader title={t('Gộp “{name}” vào…', {name: source.name})} subtitle={t('{n} giao dịch sẽ được chuyển', {n: entries.length})}
+        left={<button type="button" className="text-btn" onClick={close}>{t('Hủy')}</button>} />
+      <div className="sheet-body">
+        <div className="category-grid roomy">
+          {targets.map(category => (
+            <button key={category.id} type="button" className="category-cell" onClick={() => merge(category.id)}>
+              <CategoryIcon category={category} size={52} photoUrl={store.photoUrl(category.stickerPhotoId)} />
+              <span>{category.name}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -108,26 +160,52 @@ export function CategoriesSheet() {
   const store = useStore();
   const sheets = useSheets();
   const [type, setType] = useState<EntryType>('expense');
+  const [sorting, setSorting] = useState(false);
   const close = useCloseSheet();
+  const categories = sortedCategories(store, type);
+  const move = (index: number, step: number) => {
+    const next = [...categories];
+    const [item] = next.splice(index, 1);
+    next.splice(index + step, 0, item);
+    void store.commit(next.map((category, order) => ({category, order})).filter(({category, order}) => category.order !== order)
+      .map(({category, order}) => ({kind: 'category' as const, id: category.id, data: {...store.data.category.get(category.id)!, order}})));
+  };
   return (
     <div className="editor">
-      <SheetHeader title={t('Danh mục')} right={<button type="button" className="text-btn strong" onClick={close}>{t('Xong')}</button>} />
+      <SheetHeader title={t('Danh mục')}
+        left={<button type="button" className="text-btn" onClick={() => setSorting(!sorting)}>{sorting ? t('Xong') : t('Sắp xếp')}</button>}
+        right={<button type="button" className="text-btn strong" onClick={close}>{t('Đóng')}</button>} />
       <div className="sheet-body">
         <Segmented value={type} onChange={setType} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
-        <div className="category-grid roomy">
-          {sortedCategories(store, type).map(category => (
-            <button key={category.id} type="button" className="category-cell" onClick={() => sheets.open(<CategoryEditor categoryId={category.id} />, {full: true})}>
-              <CategoryIcon category={category} size={52} photoUrl={store.photoUrl(category.stickerPhotoId)} />
-              <span>{category.name}</span>
+        {sorting ? (
+          <>
+            <p className="muted small">{t('Thứ tự này dùng cho lưới danh mục khi ghi giao dịch.')}</p>
+            <div className="card list reorder-list">
+              {categories.map((category, index) => (
+                <div key={category.id} className="reorder-row">
+                  <CategoryIcon category={category} size={36} photoUrl={store.photoUrl(category.stickerPhotoId)} />
+                  <span>{category.name}</span>
+                  <button type="button" className="round-btn small" aria-label={t('Lên trên')} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={18} /></button>
+                  <button type="button" className="round-btn small" aria-label={t('Xuống dưới')} disabled={index === categories.length - 1} onClick={() => move(index, 1)}><ArrowDown size={18} /></button>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="category-grid roomy">
+            {categories.map(category => (
+              <button key={category.id} type="button" className="category-cell" onClick={() => sheets.open(<CategoryEditor categoryId={category.id} />, {full: true})}>
+                <CategoryIcon category={category} size={52} photoUrl={store.photoUrl(category.stickerPhotoId)} />
+                <span>{category.name}</span>
+              </button>
+            ))}
+            <button type="button" className="category-cell add" onClick={() => sheets.open(<CategoryEditor type={type} />, {full: true})}>
+              <span className="category-icon dashed" style={{width: 52, height: 52}}>＋</span>
+              <span>{t('Thêm')}</span>
             </button>
-          ))}
-          <button type="button" className="category-cell add" onClick={() => sheets.open(<CategoryEditor type={type} />, {full: true})}>
-            <span className="category-icon dashed" style={{width: 52, height: 52}}>＋</span>
-            <span>{t('Thêm')}</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
-

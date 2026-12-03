@@ -157,3 +157,28 @@ export function budgetWarning(store: Store, entry: Entry, before?: Entry | null)
   if (total) return t('Đã dùng {n}% ngân sách tháng', {n: total.percent});
   return null;
 }
+
+const DEFAULT_QUICK: Record<EntryType, number[]> = {
+  expense: [20000, 50000, 100000, 200000, 500000],
+  income: [500000, 1000000, 2000000, 5000000, 10000000],
+};
+
+/**
+ * Amounts for the keypad's quick row: the ones this person types most often in the last four
+ * months, favouring the chosen category, topped up with round defaults. Sorted small to large.
+ */
+export function quickAmounts(store: Store, type: EntryType, categoryId: string, count = 5): number[] {
+  const since = Date.now() - 120 * 86400_000;
+  const stats = new Map<number, {uses: number; score: number}>();
+  for (const entry of store.list('entry')) {
+    if (entry.type !== type || entry.recurringId || entry.createdAt < since || entry.amount < 1000) continue;
+    const item = stats.get(entry.amount) ?? {uses: 0, score: 0};
+    item.uses++;
+    item.score += (entry.categoryId === categoryId ? 3 : 1) + entry.createdAt / 1e15;
+    stats.set(entry.amount, item);
+  }
+  // An amount needs to come up at least twice to earn a slot.
+  const mine = [...stats].filter(([, item]) => item.uses >= 2).sort((a, b) => b[1].score - a[1].score).slice(0, count).map(([amount]) => amount);
+  const fill = DEFAULT_QUICK[type].filter(amount => !mine.includes(amount));
+  return [...mine, ...fill].slice(0, count).sort((a, b) => a - b);
+}

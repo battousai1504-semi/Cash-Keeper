@@ -10,6 +10,8 @@ import {
 } from './lib';
 import {applyMutations, checkMutations, createBookStatements, pull} from './data';
 import {MAX_PHOTO_BYTES, deletePhoto, loadPhoto, photoVariant, storePhoto} from './photos';
+import {isPushEndpoint, pushToUser, vapidKeys} from './push';
+import {runReminders} from './reminders';
 
 const SESSION_DAYS = 400;
 const QUICK_LINK_DAYS = 7;
@@ -416,6 +418,76 @@ app.post('/quick/:id', async c => {
   return c.json({ok: true});
 });
 
+// ---------- Notifications ----------
+const isKey = (value: unknown, bytes: number) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value) && value.length === Math.ceil(bytes * 4 / 3);
+function deviceSettings(body: Record<string, unknown>) {
+  const tzOffset = Number.isInteger(body.tzOffset) && Math.abs(body.tzOffset as number) <= 840 ? body.tzOffset as number : null;
+  const lang = body.lang === 'en' || body.lang === 'vi' ? body.lang : null;
+  return {tzOffset, lang};
+}
+
+app.get('/push', auth, async c => {
+  const user = c.get('user');
+  const row = await c.env.DB.prepare(`SELECT reminder_hour, budget_alerts, (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = users.id) AS devices
+    FROM users WHERE id = ?`).bind(user.id).first<{reminder_hour: number | null; budget_alerts: number; devices: number}>();
+  const {publicKey} = await vapidKeys(c.env);
+  return c.json({publicKey, reminderHour: row?.reminder_hour ?? null, budgetAlerts: !!row?.budget_alerts, devices: row?.devices ?? 0});
+});
+
+app.post('/push/subscribe', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson(c);
+  const subscription = (body.subscription ?? {}) as {endpoint?: unknown; keys?: {p256dh?: unknown; auth?: unknown}};
+  if (!isPushEndpoint(subscription.endpoint) || !isKey(subscription.keys?.p256dh, 65) || !isKey(subscription.keys?.auth, 16)) {
+    throw new HttpError(400, 'Đăng ký thông báo không hợp lệ.');
+  }
+  const {tzOffset, lang} = deviceSettings(body);
+  await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`)
+      .bind(subscription.endpoint, user.id, subscription.keys!.p256dh, subscription.keys!.auth, now()),
+    // Keep the ten newest devices.
+    c.env.DB.prepare(`DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint NOT IN
+      (SELECT endpoint FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC LIMIT 10)`).bind(user.id, user.id),
+    c.env.DB.prepare('UPDATE users SET tz_offset = COALESCE(?, tz_offset), lang = COALESCE(?, lang) WHERE id = ?').bind(tzOffset, lang, user.id),
+    // Notifications are signed with the app's own address as the VAPID contact.
+    c.env.DB.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('origin', ?)").bind(new URL(c.req.url).origin),
+  ]);
+  return c.json({ok: true});
+});
+
+app.post('/push/unsubscribe', auth, async c => {
+  const body = await readJson(c);
+  await c.env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').bind(String(body.endpoint ?? ''), c.get('user').id).run();
+  return c.json({ok: true});
+});
+
+app.patch('/push', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson(c);
+  const {tzOffset, lang} = deviceSettings(body);
+  const hour = body.reminderHour;
+  if (hour !== undefined && hour !== null && !(Number.isInteger(hour) && (hour as number) >= 0 && (hour as number) <= 23)) {
+    throw new HttpError(400, 'Giờ nhắc không hợp lệ.');
+  }
+  await c.env.DB.prepare(`UPDATE users SET reminder_hour = CASE WHEN ? THEN ? ELSE reminder_hour END,
+    budget_alerts = COALESCE(?, budget_alerts), tz_offset = COALESCE(?, tz_offset), lang = COALESCE(?, lang) WHERE id = ?`)
+    .bind(hour !== undefined ? 1 : 0, hour ?? null, typeof body.budgetAlerts === 'boolean' ? Number(body.budgetAlerts) : null, tzOffset, lang, user.id).run();
+  return c.json({ok: true});
+});
+
+app.post('/push/test', auth, async c => {
+  const user = c.get('user');
+  await rateLimit(c.env.DB, `push-test|${user.id}`, 10, 3600);
+  const body = await readJson(c);
+  const en = body.lang === 'en';
+  const sent = await pushToUser(c.env, user.id, {
+    title: 'CashKeeper', body: en ? 'Notifications are working.' : 'Thông báo đã hoạt động.', url: '/', tag: 'test',
+  });
+  if (!sent) throw new HttpError(400, 'Chưa gửi được. Hãy bật lại thông báo trên máy này.');
+  return c.json({sent});
+});
+
 app.all('*', c => c.json({error: 'Không tìm thấy.'}, 404));
 
 export {app};
@@ -423,5 +495,8 @@ export default {
   fetch(request: Request, env: AppEnv['Bindings'], context: ExecutionContext) {
     if (new URL(request.url).pathname.startsWith('/api/')) return app.fetch(request, env, context);
     return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', {status: 404});
+  },
+  scheduled(controller: ScheduledController, env: AppEnv['Bindings'], context: ExecutionContext) {
+    context.waitUntil(runReminders(env, controller.scheduledTime));
   },
 } satisfies ExportedHandler<AppEnv['Bindings']>;
