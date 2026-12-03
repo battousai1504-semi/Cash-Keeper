@@ -1,0 +1,8 @@
+# Files graphify should skip when building graphify-out/ (same syntax as .gitignore).
+# Vendored, minified Tesseract OCR engine and language data: not our code, and it floods the graph.
+public/ocr/
+*.gz
+*.wasm
+# Build output and the graph itself.
+dist/
+graphify-out/

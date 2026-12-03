@@ -7,3 +7,8 @@ dist/
 *.p8
 .DS_Store
 *.tsbuildinfo
+
+# Knowledge graph built locally by graphify (rebuild with: graphify update .)
+graphify-out/
+# Personal Claude Code settings (graphify hooks with machine paths)
+.claude/settings.local.json
