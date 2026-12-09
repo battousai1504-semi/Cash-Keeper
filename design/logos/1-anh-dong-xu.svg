@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="a1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22345C"/><stop offset="1" stop-color="#0A1020"/></linearGradient>
+    <linearGradient id="a2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC0FF"/><stop offset="1" stop-color="#2F6BFF"/></linearGradient>
+    <linearGradient id="a3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5BE584"/><stop offset="1" stop-color="#1FAE4B"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#a1)"/>
+  <rect x="330" y="230" width="420" height="500" rx="44" fill="#D9B57A" transform="rotate(12 540 480)"/>
+  <g transform="rotate(-9 480 500)">
+    <rect x="250" y="250" width="460" height="520" rx="44" fill="#FFFFFF"/>
+    <rect x="290" y="290" width="380" height="360" rx="22" fill="url(#a2)"/>
+    <circle cx="590" cy="370" r="40" fill="#FFE27A"/>
+    <path d="M290 600 L420 450 L520 560 L580 500 L670 600 L670 628 Q670 650 648 650 L312 650 Q290 650 290 628 Z" fill="#1F4FD1"/>
+  </g>
+  <circle cx="700" cy="710" r="176" fill="url(#a3)" stroke="#FFFFFF" stroke-width="22"/>
+  <text x="700" y="790" text-anchor="middle" font-family="-apple-system, 'SF Pro Rounded', 'Inter', 'Segoe UI', sans-serif" font-weight="800" font-size="250" fill="#FFFFFF">đ</text>
+</svg>

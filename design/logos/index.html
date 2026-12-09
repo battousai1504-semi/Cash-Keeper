@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CashKeeper · Phương án logo</title>
+<meta name="claude:search" content="Trang so sánh các phương án icon cho ứng dụng ghi chi tiêu CashKeeper. Mỗi icon hiện trên mô phỏng màn hình chính iPhone nền tối và nền sáng, kèm thẻ mô tả phong cách và các cỡ nhỏ. Giống một bảng chọn logo hay moodboard icon app.">
+<style>
+  :root { color-scheme: dark; --bg: #0b0b0f; --card: #17171d; --line: #2a2a33; --text: #f4f4f6; --muted: #9a9aa6; --accent: #2F8BFF; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .lead { color: var(--muted); margin: 0 0 28px; max-width: 680px; }
+  h2 { font-size: 19px; margin: 36px 0 14px; }
+  .squircle { border-radius: 22.37%; display: block; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  .screens { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .screen { border-radius: 34px; padding: 26px 18px 30px; }
+  .screen.dark { background: radial-gradient(120% 90% at 20% 0%, #3b3f7a 0%, #141629 55%, #07070c 100%); }
+  .screen.light { background: radial-gradient(120% 90% at 80% 0%, #ffd9c2 0%, #f3c6e6 45%, #b9c8ff 100%); }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px 10px; justify-items: center; }
+  .app { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px; }
+  .app img { width: 62px; height: 62px; }
+  .app span { font-size: 11px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); white-space: nowrap; }
+  .screen.light .app span { color: #1d1d1f; text-shadow: none; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 20px; display: grid; grid-template-columns: 132px 1fr; gap: 18px; align-items: start; }
+  .card > div > img { width: 132px; height: 132px; }
+  .num { color: var(--accent); font-weight: 800; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .tags span { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #24242c; color: #c9c9d3; }
+  .card p { margin: 0 0 6px; color: #d2d2da; font-size: 14.5px; }
+  .card .note { color: var(--muted); font-size: 13.5px; }
+  .sizes { display: flex; align-items: end; gap: 10px; margin-top: 10px; }
+  .card .sizes img { box-shadow: none; }
+  img.pixel { image-rendering: pixelated; }
+  .grid.trio { grid-template-columns: repeat(3, 1fr); }
+  #trio-cards { margin-top: 16px; }
+  .card .sizes .s40 { width: 40px; height: 40px; }
+  .card .sizes .s29 { width: 29px; height: 29px; }
+  footer { color: var(--muted); font-size: 13.5px; margin-top: 32px; }
+  @media (max-width: 420px) { .card { grid-template-columns: 96px 1fr; } .card > div > img { width: 96px; height: 96px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>CashKeeper · Phương án logo</h1>
+  <p class="lead">Phương án 3 "Ví &amp; tấm ảnh" đã bỏ chữ "đ", kèm hai biến thể pixel và 8-bit. Anh chọn một bản, em sẽ xuất đủ các cỡ icon cho app. Ảnh được bo góc giống iPhone; trên máy thật iOS tự cắt góc.</p>
+
+  <h2>Phương án 3 và hai biến thể</h2>
+  <div class="screens">
+    <div class="screen dark"><div class="grid trio" id="trio-dark"></div></div>
+    <div class="screen light"><div class="grid trio" id="trio-light"></div></div>
+  </div>
+  <div class="cards" id="trio-cards"></div>
+
+  <h2>Các phương án khác trên màn hình chính</h2>
+  <div class="screens">
+    <div class="screen dark"><div class="grid" id="dock-dark"></div></div>
+    <div class="screen light"><div class="grid" id="dock-light"></div></div>
+  </div>
+
+  <h2>Chi tiết các phương án khác</h2>
+  <div class="cards" id="cards"></div>
+
+  <footer>Thứ tự không phải xếp hạng. Có thể đổi màu nền, đổi ký hiệu "đ" thành biểu tượng trung tính (nếu sau này có ví USD, TWD) cho bất kỳ phương án nào.</footer>
+</main>
+<script>
+const logos = [
+  ['1-anh-dong-xu.svg', 'Ảnh & đồng xu', ['Gần bản hiện tại', 'Tối', 'Có chiều sâu'], 'Chồng ảnh chụp và đồng "đ" xanh, vẽ lại gọn hơn, nét sạch hơn bản hiện tại.', 'An toàn nhất: người dùng cũ vẫn nhận ra ngay.'],
+  ['2-ong-kinh.svg', 'Ống kính đồng xu', ['Tối giản', 'Phẳng', 'Xanh dương'], 'Một đồng xu có viền khía, lòng là ống kính máy ảnh: "chụp lại để ghi tiền" gói trong một hình.', 'Rất dễ nhận ở cỡ nhỏ, hợp với kiểu icon của Apple.'],
+  ['4-vong-giu-tien.svg', 'Vòng giữ tiền', ['Biểu tượng', 'Tối', 'Hiện đại'], 'Chữ C (Cash) dạng vòng cung ôm lấy đồng xu: ý "Keeper" là giữ tiền lại.', 'Mang tính thương hiệu, dễ dùng làm logo trên web và giấy tờ.'],
+  ['5-bien-lai.svg', 'Biên lai đã ghi', ['Phẳng', 'Xanh lá', 'Rõ chức năng'], 'Tờ biên lai răng cưa với dấu tích xanh: ghi lại xong là yên tâm.', 'Nói rõ "app ghi chi tiêu"; màu xanh lá gợi tiền và tiết kiệm.'],
+  ['6-heo-dat.svg', 'Heo đất', ['Dễ thương', 'Mascot', 'Pastel'], 'Chú heo đất hồng với đồng xu vàng đang rơi vào khe.', 'Thân thiện, gần gũi; ít "photo-first" hơn các phương án khác.'],
+  ['7-net-manh.svg', 'Nét mảnh', ['Monoline', 'Nền sáng', 'Tinh tế'], 'Máy ảnh vẽ bằng nét liền, lòng ống kính là chữ "đ" xanh.', 'Sạch, sang; nổi trên hình nền tối, hơi chìm trên nền sáng.'],
+  ['8-lich-anh.svg', 'Lịch ảnh', ['Lưới ô', 'Nhiều màu', 'Giống app'], 'Bốn ô như lịch ở Trang chủ: ảnh, cà phê, đồng xu và một ô trống để thêm.', 'Gắn với giao diện app nhất; nhiều màu nên khá rực.'],
+];
+const short = ['Ảnh & xu', 'Ống kính', 'Vòng giữ', 'Biên lai', 'Heo đất', 'Nét mảnh', 'Lịch ảnh'];
+const numbers = [1, 2, 4, 5, 6, 7, 8];
+const trio = [
+  ['3-vi-anh.svg', '3. Ví & tấm ảnh', 'Vector', ['Gradient tươi', 'Đã bỏ chữ đ'], 'Khoá ví giờ là một nút tròn xanh có ánh sáng, thêm đường chỉ khâu trên nắp ví. Không còn chữ "đ" nên hợp cả khi có ví ngoại tệ.', 'Mượt, hiện đại; đúng kiểu icon iOS.'],
+  ['3b-vi-anh-pixel.svg', '3b. Pixel', 'Pixel', ['Lưới 24×24', 'Đổ bóng', 'Nền chuyển màu ô'], 'Vẽ tay từng điểm ảnh: viền tím đậm, khung ảnh có bóng, nắp ví có chỉ khâu, nền chuyển màu bằng ô xen kẽ và một ngôi sao lấp lánh.', 'Dễ thương, có chiều sâu; vẫn rõ ở cỡ nhỏ.'],
+  ['3c-vi-anh-8bit.svg', '3c. 8-bit', '8-bit', ['Lưới 16×16', 'Bảng màu NES', 'Viền đen'], 'Thô và rõ như game máy NES: ít màu, viền đen dày, nền ba dải màu phẳng.', 'Cá tính, hoài cổ; nhìn từ xa rất nổi.'],
+];
+for (const id of ['trio-dark', 'trio-light']) {
+  document.getElementById(id).innerHTML = trio.map(([file, , label]) => `<div class="app"><img class="squircle pixel" src="${file}" alt=""><span>${label}</span></div>`).join('');
+}
+document.getElementById('trio-cards').innerHTML = trio.map(([file, name, , tags, text, note]) => `
+  <article class="card">
+    <div><img class="squircle pixel" src="${file}" alt="${name}">
+      <div class="sizes"><img class="squircle pixel s40" src="${file}" alt=""><img class="squircle pixel s29" src="${file}" alt=""></div></div>
+    <div><h3>${name}</h3><div class="tags">${tags.map(tag => `<span>${tag}</span>`).join('')}</div>
+      <p>${text}</p><p class="note">${note}</p></div>
+  </article>`).join('');
+for (const id of ['dock-dark', 'dock-light']) {
+  document.getElementById(id).innerHTML = logos.map(([file], i) => `<div class="app"><img class="squircle" src="${file}" alt=""><span>${numbers[i]} · ${short[i]}</span></div>`).join('');
+}
+document.getElementById('cards').innerHTML = logos.map(([file, name, tags, text, note], i) => `
+  <article class="card">
+    <div><img class="squircle" src="${file}" alt="Phương án ${numbers[i]}: ${name}">
+      <div class="sizes"><img class="squircle s40" src="${file}" alt=""><img class="squircle s29" src="${file}" alt=""></div></div>
+    <div><h3><span class="num">${numbers[i]}.</span> ${name}</h3><div class="tags">${tags.map(tag => `<span>${tag}</span>`).join('')}</div>
+      <p>${text}</p><p class="note">${note}</p></div>
+  </article>`).join('');
+</script>
+</body>
+</html>

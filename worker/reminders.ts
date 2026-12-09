@@ -6,7 +6,7 @@ import {monthBudgetStatus} from '../shared/budget';
 import type {Bindings} from './lib';
 import {pushToUser, type PushMessage} from './push';
 
-interface ReminderUser {id: string; book_id: string; reminder_hour: number | null; budget_alerts: number; tz_offset: number; lang: string; reminded_on: string | null; budget_notified: string | null}
+interface ReminderUser {id: string; book_id: string; reminder_hour: number | null; budget_alerts: number; tz_offset: number; lang: string; reminded_on: string | null; budget_notified: string | null; budget_checked: string | null; book_version: number}
 
 const pad = (value: number) => String(value).padStart(2, '0');
 /** Local date and hour for a UTC offset in minutes. */
@@ -88,35 +88,39 @@ async function records<T>(env: Bindings, bookId: string, kind: string): Promise<
   return results.map(row => JSON.parse(row.data) as T);
 }
 async function monthEntries(env: Bindings, bookId: string, month: string): Promise<Entry[]> {
-  const {results} = await env.DB.prepare(`SELECT data FROM records WHERE book_id = ? AND kind = 'entry' AND data IS NOT NULL
-    AND json_extract(data, '$.date') LIKE ?`).bind(bookId, `${month}%`).all<{data: string}>();
+  // Matches the records_entry_date index, so only this month's entries are read.
+  const {results} = await env.DB.prepare(`SELECT data FROM records WHERE book_id = ? AND kind = 'entry'
+    AND json_extract(data, '$.date') BETWEEN ? AND ?`).bind(bookId, `${month}-01`, `${month}-31`).all<{data: string}>();
   return results.map(row => JSON.parse(row.data) as Entry);
 }
 
 /** Runs every hour from the Cron Trigger. Returns how many notifications went out. */
 export async function runReminders(env: Bindings, time: number): Promise<number> {
-  const {results: users} = await env.DB.prepare(`SELECT id, book_id, reminder_hour, budget_alerts, tz_offset, lang, reminded_on, budget_notified
-    FROM users WHERE id IN (SELECT DISTINCT user_id FROM push_subscriptions)`).all<ReminderUser>();
+  const {results: users} = await env.DB.prepare(`SELECT users.id, book_id, reminder_hour, budget_alerts, tz_offset, lang, reminded_on,
+      budget_notified, budget_checked, books.version AS book_version
+    FROM users JOIN books ON books.id = users.book_id WHERE users.id IN (SELECT user_id FROM push_subscriptions)`).all<ReminderUser>();
   let sent = 0;
   for (const user of users) {
     try {
       const {day, hour} = localTime(time, user.tz_offset);
       const month = day.slice(0, 7);
       const wantsReminder = user.reminder_hour === hour && user.reminded_on !== day;
-      // Budget alerts wait for daytime so nobody is woken up by one.
-      const wantsBudget = !!user.budget_alerts && hour >= 8 && hour <= 22;
+      // Budget alerts wait for daytime so nobody is woken up by one. A book that has not changed
+      // since the last check this month cannot have crossed a new level, so it is skipped.
+      const checked = `${month}:${user.book_version}`;
+      const wantsBudget = !!user.budget_alerts && hour >= 8 && hour <= 22 && user.budget_checked !== checked;
       if (!wantsReminder && !wantsBudget) continue;
       const [entries, budgets] = await Promise.all([monthEntries(env, user.book_id, month), records<Budget>(env, user.book_id, 'budget')]);
       if (wantsReminder) {
         await env.DB.prepare('UPDATE users SET reminded_on = ? WHERE id = ?').bind(day, user.id).run();
         sent += await pushToUser(env, user.id, reminderMessage(user.lang, day, entries, budgets));
       }
-      if (wantsBudget && budgets.length) {
-        const alert = budgetAlert(user.lang, month, entries, budgets, await records<Category>(env, user.book_id, 'category'), user.budget_notified);
-        if (alert) {
-          await env.DB.prepare('UPDATE users SET budget_notified = ? WHERE id = ?').bind(alert.mark, user.id).run();
-          sent += await pushToUser(env, user.id, alert.message);
-        }
+      if (wantsBudget) {
+        const categories = budgets.some(budget => budget.categoryId) ? await records<Category>(env, user.book_id, 'category') : [];
+        const alert = budgets.length ? budgetAlert(user.lang, month, entries, budgets, categories, user.budget_notified) : null;
+        await env.DB.prepare('UPDATE users SET budget_checked = ?, budget_notified = COALESCE(?, budget_notified) WHERE id = ?')
+          .bind(checked, alert?.mark ?? null, user.id).run();
+        if (alert) sent += await pushToUser(env, user.id, alert.message);
       }
     } catch (error) {
       console.error('reminder failed', user.id, error);

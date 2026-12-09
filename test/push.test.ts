@@ -145,6 +145,84 @@ describe('web push', () => {
     expect(await phone.decrypt(sent[2].body)).toMatchObject({title: 'Ngân sách tháng: đã vượt hạn mức'});
   });
 
+  it('skips books that have not changed since the last budget check', async () => {
+    const {env, call} = setup();
+    const {cookie} = await signup(call);
+    const phone = await device();
+    await call('/api/push/subscribe', {method: 'POST', cookie, json: {subscription: phone.subscription, tzOffset: 420}});
+    await call('/api/sync', {method: 'POST', cookie, json: {mutations: [
+      {kind: 'budget', id: 'b1', data: {id: 'b1', month: '2026-12', categoryId: '', amount: 1_000_000}},
+      {kind: 'entry', id: 'e1', data: {id: 'e1', type: 'expense', amount: 500_000, categoryId: 'cat-food', walletId: 'wallet-cash', date: '2026-12-02', time: '', note: '', createdAt: 1}},
+    ]}});
+    const queries: string[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((sql: string) => { queries.push(sql); return prepare(sql); }) as typeof env.DB.prepare;
+    const entryReads = () => queries.filter(sql => sql.includes("kind = 'entry'")).length;
+    capturePushes();
+
+    const morning = Date.UTC(2026, 11, 4, 3, 0); // 10:00 local
+    expect(await runReminders(env as never, morning)).toBe(0);
+    expect(entryReads()).toBe(1);
+    expect(await runReminders(env as never, morning + 3600_000)).toBe(0);
+    expect(entryReads()).toBe(1);
+    // Turning alerts back on looks at the budget again even though nothing changed.
+    await call('/api/push', {method: 'PATCH', cookie, json: {budgetAlerts: true}});
+    expect(await runReminders(env as never, morning + 2 * 3600_000)).toBe(0);
+    expect(entryReads()).toBe(2);
+    // A new entry pushes spending to 85%.
+    await call('/api/sync', {method: 'POST', cookie, json: {mutations: [
+      {kind: 'entry', id: 'e2', data: {id: 'e2', type: 'expense', amount: 350_000, categoryId: 'cat-food', walletId: 'wallet-cash', date: '2026-12-04', time: '', note: '', createdAt: 2}},
+    ]}});
+    expect(await runReminders(env as never, morning + 3 * 3600_000)).toBe(1);
+
+    const {results: plan} = await env.DB.prepare(`EXPLAIN QUERY PLAN SELECT data FROM records WHERE book_id = ? AND kind = 'entry'
+      AND json_extract(data, '$.date') BETWEEN ? AND ?`).bind('b', '2026-12-01', '2026-12-31').all();
+    expect(JSON.stringify(plan)).toContain('records_entry_date');
+  });
+
+  it('reminds after leaving a banking app, but not at night, right after recording, or too often', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      const start = Date.UTC(2026, 11, 9, 3, 0); // 10:00 in Vietnam
+      vi.setSystemTime(start);
+      const {call} = setup();
+      const {cookie} = await signup(call);
+      const phone = await device();
+      await call('/api/push/subscribe', {method: 'POST', cookie, json: {subscription: phone.subscription, tzOffset: 420, lang: 'vi'}});
+      const {token} = await (await call('/api/shortcut', {method: 'POST', cookie})).json() as {token: string};
+      const nudge = async (minutes: number) => {
+        vi.setSystemTime(start + minutes * 60_000);
+        return (await call(`/api/nudge?t=${token}`)).json() as Promise<{sent: number; skipped?: string}>;
+      };
+      const sent = capturePushes();
+
+      expect(await nudge(5)).toEqual({sent: 0, skipped: 'recent-activity'}); // just signed up and set things up
+      expect(await nudge(15)).toEqual({sent: 1});
+      expect(await phone.decrypt(sent[0].body)).toMatchObject({title: 'Vừa giao dịch xong?', url: '/?add=1'});
+      expect(await nudge(20)).toEqual({sent: 0, skipped: 'cooldown'});
+
+      vi.setSystemTime(start + 50 * 60_000);
+      await call('/api/sync', {method: 'POST', cookie, json: {mutations: [
+        {kind: 'entry', id: 'e1', data: {id: 'e1', type: 'expense', amount: 50_000, categoryId: 'cat-food', walletId: 'wallet-cash', date: '2026-12-09', time: '', note: '', createdAt: 1}},
+      ]}});
+      expect(await nudge(52)).toEqual({sent: 0, skipped: 'recent-activity'});
+      expect(await nudge(65)).toEqual({sent: 1});
+
+      await call('/api/push', {method: 'PATCH', cookie, json: {nudges: false}});
+      expect(await nudge(120)).toEqual({sent: 0, skipped: 'off'});
+      const settings = await (await call('/api/push', {cookie})).json() as {nudges: boolean; nudgeCalledAt: number};
+      expect(settings).toMatchObject({nudges: false, nudgeCalledAt: start + 120 * 60_000});
+      await call('/api/push', {method: 'PATCH', cookie, json: {nudges: true}});
+      expect(await nudge(14 * 60)).toEqual({sent: 0, skipped: 'night'}); // 00:00 in Vietnam
+
+      expect((await call('/api/nudge?t=' + 'x'.repeat(32))).status).toBe(401);
+      expect((await call('/api/push/test', {method: 'POST', cookie, json: {kind: 'nudge', lang: 'en'}})).status).toBe(200);
+      expect(await phone.decrypt(sent[sent.length - 1].body)).toMatchObject({title: 'Just made a payment?'});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('announces category limits and starts over each month', () => {
     const budgets = [{id: 'c', month: '2026-11', categoryId: 'cat-coffee', amount: 100_000}];
     const entries = [{id: 'x', type: 'expense' as const, amount: 120_000, categoryId: 'cat-coffee', walletId: 'w', date: '2026-12-01', time: '', note: '', createdAt: 1}];

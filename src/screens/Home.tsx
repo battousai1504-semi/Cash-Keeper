@@ -175,7 +175,7 @@ function MonthCard({store, month, entries, state, setState, today, walletId}: {
                     <span className="cal-emoji" style={{'--c': store.get('category', items[0].categoryId)?.color ?? '#8E8E93'} as React.CSSProperties}>
                       {store.get('category', items[0].categoryId)?.emoji ?? '✨'}
                     </span>
-                  ) : <span className="cal-add"><Plus size={16} /></span>}
+                  ) : date > today ? <span className="cal-add future" /> : <span className="cal-add"><Plus size={16} /></span>}
                   {items.length > 1 && <span className="cal-badge">+{items.length - 1}</span>}
                 </span>
                 <span className="cal-num">{number}</span>

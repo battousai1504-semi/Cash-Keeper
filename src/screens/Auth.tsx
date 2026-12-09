@@ -1,9 +1,10 @@
 import {useState} from 'react';
-import {ChevronLeft} from 'lucide-react';
+import {ChevronLeft, ScanFace} from 'lucide-react';
 import type {Profile} from '../../shared/types';
 import {api} from '../lib/api';
 import {LangToggle, Segmented} from '../components/ui';
 import {RecoveryCode} from '../components/Recovery';
+import {passkeySupported, signInWithPasskey} from '../lib/passkey';
 import {t} from '../i18n';
 
 type Mode = 'signin' | 'signup' | 'recover';
@@ -44,6 +45,19 @@ export function AuthScreen({onSignedIn, notice}: {onSignedIn: (user: Profile) =>
       setError(failure instanceof Error ? failure.message : t('Không đăng nhập được.'));
       setBusy(false);
     }
+  };
+
+  const passkey = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const user = await signInWithPasskey();
+      if (user) return onSignedIn(user);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : t('Không đăng nhập được.'));
+    }
+    setBusy(false);
   };
 
   if (issued) {
@@ -112,6 +126,12 @@ export function AuthScreen({onSignedIn, notice}: {onSignedIn: (user: Profile) =>
         <button type="submit" className="btn primary block large" disabled={busy}>
           {busy ? t('Đang xử lý…') : mode === 'signup' ? t('Tạo tài khoản') : recover ? t('Đặt lại mật khẩu') : t('Đăng nhập')}
         </button>
+        {mode === 'signin' && passkeySupported() && (
+          <>
+            <div className="or-divider"><span>{t('hoặc')}</span></div>
+            <button type="button" className="btn soft block large" disabled={busy} onClick={passkey}><ScanFace size={20} /> {t('Đăng nhập bằng passkey')}</button>
+          </>
+        )}
         {mode === 'signin' && <button type="button" className="text-btn muted center-btn" onClick={() => switchMode('recover')}>{t('Quên mật khẩu?')}</button>}
       </form>
     </div>

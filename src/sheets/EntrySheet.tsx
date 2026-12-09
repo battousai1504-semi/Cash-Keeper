@@ -4,6 +4,7 @@ import type {Category, Entry, EntryType} from '../../shared/types';
 import {dateKey, timeKey} from '../../shared/dates';
 import {money, formatNumber} from '../../shared/money';
 import {findDuplicate, suggestCategoryName, fold, type RecentItem} from '../../shared/receipt';
+import {categoryForNote, noteHistory, suggestNotes, type NoteSuggestion} from '../../shared/notes';
 import {DuplicateNotice} from '../components/DuplicateNotice';
 import {useStore, sortedCategories, sortedWallets, defaultWallet, rankCategories, uid, budgetWarning, quickAmounts} from '../store/hooks';
 import type {Store} from '../store/store';
@@ -68,6 +69,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
   const [keypad, setKeypad] = useState(!existing && !start && !inbox);
   const [saving, setSaving] = useState(false);
   const touched = useRef({category: !!existing, amount: !!existing || !!inbox?.amount, note: !!existing, date: !!existing});
+  const [noteFocus, setNoteFocus] = useState(false);
 
   // Most likely categories first, for the strip above the keypad.
   const ranked = useMemo(() => rankCategories(store, type),
@@ -78,6 +80,10 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store.revision, type, categoryId]);
   const wallets = sortedWallets(store);
+  const history = useMemo(() => noteHistory(store.list('entry'), type),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store.revision, type]);
+  const suggestions = noteFocus ? suggestNotes(history, note, categoryId) : [];
 
   // Ask before throwing away a new transaction or unsaved edits. Inbox items stay in the inbox anyway.
   const editedExisting = useChanged([type, amount, categoryId, wallet, day, time, note, photoId, !!newPhoto]);
@@ -91,6 +97,22 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
   }, [categories, categoryId, note, ranked]);
 
   useEffect(() => () => { if (newPhoto) URL.revokeObjectURL(newPhoto.url); }, [newPhoto]);
+
+  const changeNote = (value: string) => {
+    touched.current.note = true;
+    setNote(value);
+    // A note written before brings back the category it was filed under, until a category is picked by hand.
+    const learned = touched.current.category ? undefined : categoryForNote(history, value);
+    if (learned && store.get('category', learned)?.type === type) setCategoryId(learned);
+  };
+
+  const applySuggestion = (item: NoteSuggestion) => {
+    touched.current.note = true;
+    setNote(item.note);
+    if (store.get('category', item.categoryId)?.type === type) pickCategory(item.categoryId);
+    if (!amount) setAmount(item.amount);
+    (document.activeElement as HTMLElement | null)?.blur();
+  };
 
   const pickCategory = (id: string) => {
     touched.current.category = true;
@@ -251,8 +273,23 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
         <label className="field">
           <span className="field-label">{t('Ghi chú')}</span>
           <input value={note} maxLength={300} placeholder={t('VD: Ăn trưa với team')} enterKeyHint="done"
-            onFocus={() => setKeypad(false)} onChange={event => { touched.current.note = true; setNote(event.target.value); }} />
+            onFocus={() => { setKeypad(false); setNoteFocus(true); }} onBlur={() => setTimeout(() => setNoteFocus(false), 150)}
+            onChange={event => changeNote(event.target.value)} />
         </label>
+        {suggestions.length > 0 && (
+          <div className="note-suggestions" role="listbox" aria-label={t('Ghi chú đã dùng')}>
+            {suggestions.map(item => {
+              const category = store.get('category', item.categoryId);
+              return (
+                <button key={item.note} type="button" role="option" aria-selected={false} onMouseDown={event => event.preventDefault()} onClick={() => applySuggestion(item)}>
+                  <span className="note-suggestion-emoji" aria-hidden>{category?.emoji ?? '•'}</span>
+                  <span className="note-suggestion-text">{item.note}</span>
+                  <span className="note-suggestion-amount">{money(item.amount)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <section className="editor-section">
           <h3>{t('Danh mục')}</h3>

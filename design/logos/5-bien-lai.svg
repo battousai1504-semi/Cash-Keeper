@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="e1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3DDC74"/><stop offset="1" stop-color="#0E9F4A"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#e1)"/>
+  <path d="M270 170 H754 V830 L700 790 L646 830 L592 790 L538 830 L484 790 L430 830 L376 790 L322 830 L270 790 Z" fill="#FFFFFF"/>
+  <rect x="340" y="260" width="240" height="40" rx="20" fill="#D5DBE3"/>
+  <rect x="340" y="350" width="340" height="32" rx="16" fill="#E7EBF0"/>
+  <rect x="340" y="420" width="290" height="32" rx="16" fill="#E7EBF0"/>
+  <rect x="340" y="490" width="320" height="32" rx="16" fill="#E7EBF0"/>
+  <line x1="340" y1="580" x2="684" y2="580" stroke="#D5DBE3" stroke-width="8" stroke-dasharray="18 14"/>
+  <text x="684" y="700" text-anchor="end" font-family="-apple-system, 'Inter', 'Segoe UI', sans-serif" font-weight="800" font-size="120" fill="#111827">đ</text>
+  <rect x="340" y="640" width="170" height="44" rx="22" fill="#111827"/>
+  <circle cx="770" cy="790" r="120" fill="#2F8BFF" stroke="#FFFFFF" stroke-width="20"/>
+  <path d="M714 792 L756 834 L832 748" fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

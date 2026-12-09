@@ -59,3 +59,20 @@ export function streak(days: Iterable<string>, today: string): {current: number;
   }
   return {current, best, today: set.has(today)};
 }
+
+/**
+ * The period before a month or year, as a date range. While the current period is still running,
+ * the previous one is cut at the same day so the comparison is fair ("1–9 Nov" against "1–9 Dec").
+ */
+export function previousPeriod(range: 'month' | 'year', period: string, today: string): {from: string; to: string; partial: boolean; label: string} {
+  if (range === 'month') {
+    const month = period.slice(0, 7);
+    const previous = shiftMonth(month, -1);
+    const partial = today.startsWith(month);
+    const lastDay = partial ? Math.min(Number(today.slice(8, 10)), daysInMonth(previous)) : daysInMonth(previous);
+    return {from: `${previous}-01`, to: `${previous}-${pad(lastDay)}`, partial, label: previous};
+  }
+  const year = Number(period.slice(0, 4)) - 1;
+  const partial = today.startsWith(period.slice(0, 4));
+  return {from: `${year}-01-01`, to: partial ? `${year}-${today.slice(5, 10)}` : `${year}-12-31`, partial, label: String(year)};
+}

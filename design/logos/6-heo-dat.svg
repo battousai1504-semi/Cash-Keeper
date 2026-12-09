@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="f1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE1EA"/><stop offset="1" stop-color="#FFB4C8"/></linearGradient>
+    <linearGradient id="f2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF9DBB"/><stop offset="1" stop-color="#F06C97"/></linearGradient>
+    <linearGradient id="f3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE07A"/><stop offset="1" stop-color="#F5B320"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#f1)"/>
+  <circle cx="512" cy="250" r="110" fill="url(#f3)" stroke="#D99A12" stroke-width="14"/>
+  <text x="512" y="296" text-anchor="middle" font-family="-apple-system, 'Inter', 'Segoe UI', sans-serif" font-weight="800" font-size="130" fill="#B87A00">đ</text>
+  <path d="M300 420 L330 300 L420 380 Z" fill="#F06C97"/>
+  <rect x="330" y="790" width="80" height="110" rx="34" fill="#E25A86"/>
+  <rect x="610" y="790" width="80" height="110" rx="34" fill="#E25A86"/>
+  <ellipse cx="500" cy="610" rx="330" ry="250" fill="url(#f2)"/>
+  <rect x="440" y="372" width="150" height="26" rx="13" fill="#B8406A"/>
+  <ellipse cx="800" cy="620" rx="88" ry="74" fill="#FFB3CA" stroke="#E25A86" stroke-width="12"/>
+  <ellipse cx="778" cy="620" rx="14" ry="22" fill="#B8406A"/>
+  <ellipse cx="822" cy="620" rx="14" ry="22" fill="#B8406A"/>
+  <circle cx="660" cy="520" r="26" fill="#3A1A28"/>
+  <circle cx="668" cy="512" r="8" fill="#FFFFFF"/>
+  <ellipse cx="610" cy="600" rx="40" ry="22" fill="#FF7FA6" opacity="0.8"/>
+  <path d="M180 600 Q130 560 160 520" fill="none" stroke="#E25A86" stroke-width="18" stroke-linecap="round"/>
+</svg>

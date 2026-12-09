@@ -1,9 +1,10 @@
 import {useEffect, useState} from 'react';
-import {Check, Copy, KeyRound, RefreshCw, Smartphone} from 'lucide-react';
+import {BellRing, Check, Copy, KeyRound, RefreshCw, Send, Smartphone} from 'lucide-react';
 import {api} from '../../lib/api';
 import {dateTime} from '../../lib/format';
-import {useConfirm, useToast} from '../../components/ui';
-import {pick, t} from '../../i18n';
+import {currentSubscription, pushUnavailable, type PushSettings} from '../../lib/push';
+import {Segmented, Toggle, useConfirm, useToast} from '../../components/ui';
+import {lang, pick, t} from '../../i18n';
 
 interface Status {enabled: boolean; createdAt: number | null; lastUsedAt: number | null}
 
@@ -16,16 +17,17 @@ function Step({n, title, children}: {n: number; title: string; children: React.R
   );
 }
 
-export function ShortcutPage() {
+type Tab = 'scan' | 'nudge';
+
+/** One secret link serves both guides: /api/quick for the quick scan, /api/nudge for the reminder automation. */
+function useShortcutLink() {
   const toast = useToast();
   const confirm = useConfirm();
   const [status, setStatus] = useState<Status | null>(null);
   const [url, setUrl] = useState('');
-  const [copied, setCopied] = useState(false);
   useEffect(() => { api<Status>('/api/shortcut').then(setStatus, () => setStatus({enabled: false, createdAt: null, lastUsedAt: null})); }, []);
-
   const create = async () => {
-    if (status?.enabled && !await confirm(t('Tạo liên kết mới?'), t('Liên kết cũ trong phím tắt sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào phím tắt.'), t('Tạo mới'), false)) return;
+    if (status?.enabled && !await confirm(t('Tạo liên kết mới?'), t('Liên kết cũ trong phím tắt quét nhanh và tự động hoá nhắc ghi sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào cả hai.'), t('Tạo mới'), false)) return;
     try {
       const result = await api<{url: string}>('/api/shortcut', {method: 'POST'});
       setUrl(result.url);
@@ -34,15 +36,58 @@ export function ShortcutPage() {
       toast(error instanceof Error ? error.message : t('Không tạo được liên kết.'), 'error');
     }
   };
+  return {status, url, create};
+}
+type ShortcutLink = ReturnType<typeof useShortcutLink>;
+
+function LinkBox({link, url}: {link: ShortcutLink; url: string}) {
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(url);
     setCopied(true);
     toast(t('Đã sao chép liên kết'));
     setTimeout(() => setCopied(false), 2000);
   };
+  return (
+    <>
+      <p>{t('Liên kết này chứa mã bí mật để phím tắt ghi vào sổ của bạn. Đừng gửi cho người khác.')}</p>
+      {url ? (
+        <div className="secret-box">
+          <code>{url}</code>
+          <button type="button" className="btn primary block" onClick={copy}>{copied ? <Check size={18} /> : <Copy size={18} />} {t('Sao chép liên kết')}</button>
+        </div>
+      ) : (
+        <button type="button" className="btn primary block" onClick={link.create}>
+          {link.status?.enabled ? <><RefreshCw size={18} /> {t('Tạo lại liên kết')}</> : <><KeyRound size={18} /> {t('Tạo liên kết phím tắt')}</>}
+        </button>
+      )}
+      {link.status?.enabled && !url && (
+        <p className="small muted">
+          {link.status.lastUsedAt ? t('Đã có liên kết, dùng lần cuối {time}.', {time: dateTime(link.status.lastUsedAt)}) : t('Đã có liên kết.')}{' '}
+          {t('Vì lý do bảo mật, liên kết chỉ hiện một lần. Tạo lại nếu cần dán vào máy khác.')}
+        </p>
+      )}
+    </>
+  );
+}
 
+/** Profile › Shortcuts & automation: the quick-scan shortcut and the "after a banking app" reminder. */
+export function ShortcutPage() {
+  const link = useShortcutLink();
+  const [tab, setTab] = useState<Tab>('scan');
   return (
     <div className="stack guide">
+      <Segmented value={tab} onChange={setTab} options={[['scan', t('Quét nhanh')], ['nudge', t('Nhắc ghi chép')]]} />
+      {tab === 'scan' ? <ScanGuide link={link} /> : <NudgeGuide link={link} />}
+    </div>
+  );
+}
+
+function ScanGuide({link}: {link: ShortcutLink}) {
+  const url = link.url;
+  return (
+    <>
       <section className="card hero-card">
         <Smartphone size={34} />
         <div>
@@ -53,23 +98,7 @@ export function ShortcutPage() {
 
       <ol className="steps">
         <Step n={1} title={t('Tạo liên kết riêng của bạn')}>
-          <p>{t('Liên kết này chứa mã bí mật để phím tắt ghi vào sổ của bạn. Đừng gửi cho người khác.')}</p>
-          {url ? (
-            <div className="secret-box">
-              <code>{url}</code>
-              <button type="button" className="btn primary block" onClick={copy}>{copied ? <Check size={18} /> : <Copy size={18} />} {t('Sao chép liên kết')}</button>
-            </div>
-          ) : (
-            <button type="button" className="btn primary block" onClick={create}>
-              {status?.enabled ? <><RefreshCw size={18} /> {t('Tạo lại liên kết')}</> : <><KeyRound size={18} /> {t('Tạo liên kết phím tắt')}</>}
-            </button>
-          )}
-          {status?.enabled && !url && (
-            <p className="small muted">
-              {status.lastUsedAt ? t('Đã có liên kết, dùng lần cuối {time}.', {time: dateTime(status.lastUsedAt)}) : t('Đã có liên kết.')}{' '}
-              {t('Vì lý do bảo mật, liên kết chỉ hiện một lần. Tạo lại nếu cần dán vào máy khác.')}
-            </p>
-          )}
+          <LinkBox link={link} url={url} />
         </Step>
         <Step n={2} title={t('Tạo phím tắt trong app Phím tắt')}>
           {pick(
@@ -122,6 +151,93 @@ export function ShortcutPage() {
           <p className="small muted">{t('Nếu bạn đóng trang trước khi lưu, ảnh vẫn nằm ở mục Chờ phân loại trên màn hình chính.')}</p>
         </Step>
       </ol>
-    </div>
+    </>
+  );
+}
+
+function NudgeGuide({link}: {link: ShortcutLink}) {
+  const toast = useToast();
+  const [settings, setSettings] = useState<PushSettings | null>(null);
+  const [onDevice, setOnDevice] = useState<boolean | null>(null);
+  const url = link.url.replace('/api/quick?', '/api/nudge?');
+  useEffect(() => {
+    api<PushSettings>('/api/push').then(setSettings, () => {});
+    currentSubscription().then(subscription => setOnDevice(!!subscription && Notification.permission === 'granted'));
+  }, []);
+
+  const toggle = async (nudges: boolean) => {
+    if (!settings) return;
+    setSettings({...settings, nudges});
+    try {
+      await api('/api/push', {method: 'PATCH', json: {nudges}});
+    } catch (error) {
+      setSettings(settings);
+      toast(error instanceof Error ? error.message : t('Không lưu được.'), 'error');
+    }
+  };
+  const test = async () => {
+    try {
+      await api('/api/push/test', {json: {kind: 'nudge', lang}});
+      toast(t('Đã gửi. Thông báo sẽ hiện sau vài giây.'));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : t('Chưa gửi được.'), 'error');
+    }
+  };
+
+  return (
+    <>
+      <section className="card hero-card">
+        <BellRing size={34} />
+        <div>
+          <strong>{t('Rời app ngân hàng, CashKeeper nhắc bạn ghi lại')}</strong>
+          <p>{t('Khi bạn thoát app ngân hàng hoặc ví điện tử, iPhone báo cho CashKeeper. Nếu bạn chưa ghi khoản nào, một thông báo sẽ hỏi bạn có quên ghi gì không. Chạm vào là mở ngay màn ghi chi tiêu.')}</p>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="toggle-row">
+          <span>{t('Nhắc sau khi dùng app ngân hàng')}</span>
+          <Toggle checked={!!settings?.nudges} onChange={toggle} label={t('Nhắc sau khi dùng app ngân hàng')} />
+        </div>
+        <p className="small muted">{settings?.nudgeCalledAt
+          ? t('Tự động hoá gọi tới lần cuối {time}.', {time: dateTime(settings.nudgeCalledAt)})
+          : t('Chưa nhận được lần gọi nào từ tự động hoá.')}</p>
+        {(pushUnavailable() || onDevice === false) && (
+          <p className="warning-text small">{pushUnavailable() === 'ios-browser'
+            ? t('Thông báo chỉ hoạt động khi mở CashKeeper từ màn hình chính.')
+            : t('Hãy bật thông báo trên máy này ở Cá nhân › Thông báo, nếu không sẽ không nhận được lời nhắc.')}</p>
+        )}
+      </section>
+
+      <ol className="steps">
+        <Step n={1} title={t('Tạo liên kết riêng của bạn')}>
+          <LinkBox link={link} url={url} />
+        </Step>
+        <Step n={2} title={t('Tạo tự động hoá trong app Phím tắt')}>
+          {pick(
+            <ol className="actions-list">
+              <li>Mở app <b>Phím tắt</b>, chọn tab <b>Tự động hoá</b> <span className="muted">(Automation)</span>, chạm <b>+</b>.</li>
+              <li>Chọn <b>Ứng dụng</b> <span className="muted">(App)</span>.</li>
+              <li>Chạm <b>Chọn</b>, đánh dấu các app ngân hàng và ví bạn hay dùng (VD: VCB Digibank, MB Bank, Techcombank, MoMo, ZaloPay), rồi chạm <b>Xong</b>.</li>
+              <li>Bỏ chọn <b>Được mở</b>, chọn <b>Được đóng</b> <span className="muted">(Is Closed)</span>. Chọn <b>Chạy ngay lập tức</b> <span className="muted">(Run Immediately)</span> và tắt <b>Thông báo khi chạy</b> <span className="muted">(Notify When Run)</span>. Chạm <b>Tiếp</b>.</li>
+              <li>Chọn <b>Tự động hoá trống mới</b> <span className="muted">(New Blank Automation)</span>, thêm tác vụ <b>Nhận nội dung của URL</b> <span className="muted">(Get Contents of URL)</span> và dán liên kết ở bước 1 vào ô URL. Không cần chỉnh gì thêm. Chạm <b>Xong</b>.</li>
+            </ol>,
+            <ol className="actions-list">
+              <li>Open the <b>Shortcuts</b> app, go to the <b>Automation</b> tab and tap <b>+</b>.</li>
+              <li>Choose <b>App</b>.</li>
+              <li>Tap <b>Choose</b>, tick the banking and wallet apps you use, then tap <b>Done</b>.</li>
+              <li>Untick <b>Is Opened</b>, tick <b>Is Closed</b>. Choose <b>Run Immediately</b> and turn off <b>Notify When Run</b>. Tap <b>Next</b>.</li>
+              <li>Choose <b>New Blank Automation</b>, add the <b>Get Contents of URL</b> action and paste the link from step 1 as the URL. Nothing else to change. Tap <b>Done</b>.</li>
+            </ol>,
+          )}
+          <p className="small muted">{t('Lần đầu chạy, nếu iPhone hỏi có cho gửi dữ liệu không, chọn Luôn cho phép.')}</p>
+        </Step>
+        <Step n={3} title={t('Dùng thử')}>
+          <p>{t('Mở một app ngân hàng rồi thoát ra. Vài giây sau CashKeeper sẽ nhắc. Bạn cũng có thể xem trước lời nhắc:')}</p>
+          <button type="button" className="btn soft block" disabled={!onDevice} onClick={test}><Send size={18} /> {t('Gửi thử lời nhắc')}</button>
+          <p className="small muted">{t('CashKeeper không nhắc khi bạn vừa ghi khoản nào trong 10 phút, khi đã nhắc trong 30 phút qua, hoặc từ 23:00 đến 7:00. Mỗi ngày nhắc tối đa 6 lần.')}</p>
+        </Step>
+      </ol>
+    </>
   );
 }

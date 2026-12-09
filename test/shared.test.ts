@@ -2,7 +2,9 @@ import {describe, expect, it} from 'vitest';
 import {findDuplicate, parseReceipt, suggestCategoryName} from '../shared/receipt';
 import {compactMoney, money, parseAmount} from '../shared/money';
 import {dueRecurring, nextOccurrence} from '../shared/recurring';
-import {streak} from '../shared/dates';
+import {previousPeriod, streak} from '../shared/dates';
+import {categoryForNote, noteHistory, suggestNotes} from '../shared/notes';
+import type {Entry} from '../shared/types';
 import type {Recurring} from '../shared/types';
 
 describe('receipt parser', () => {
@@ -99,5 +101,43 @@ describe('logging streak', () => {
     expect(streak(days, '2026-12-03')).toEqual({current: 3, best: 4, today: false});
     expect(streak(days, '2026-12-04').current).toBe(0);
     expect(streak([], '2026-12-04')).toEqual({current: 0, best: 0, today: false});
+  });
+});
+
+const entry = (over: Partial<Entry>): Entry => ({id: Math.random().toString(36), type: 'expense', amount: 50_000, categoryId: 'cat-food', walletId: 'w', date: '2026-12-01', time: '', note: '', createdAt: Date.now(), ...over});
+
+describe('note suggestions', () => {
+  const history = noteHistory([
+    entry({note: 'Cà phê Highlands', categoryId: 'cat-coffee', amount: 45_000}),
+    entry({note: 'ca phe highlands', categoryId: 'cat-coffee', amount: 49_000, createdAt: Date.now() + 1}),
+    entry({note: 'Phở bò', amount: 55_000}),
+    entry({note: 'Phở bò', amount: 60_000, createdAt: Date.now() - 200 * 86400_000}),
+    entry({note: 'Lẩu phở', amount: 200_000}),
+    entry({note: 'Lương', type: 'income', categoryId: 'cat-salary'}),
+  ], 'expense');
+
+  it('merges notes that differ only in accents and keeps the latest category and amount', () => {
+    expect(history.find(item => item.uses === 2 && item.categoryId === 'cat-coffee')).toMatchObject({note: 'ca phe highlands', amount: 49_000});
+    expect(history.some(item => item.note === 'Lương')).toBe(false);
+  });
+
+  it('matches what was typed, accents ignored, word starts first', () => {
+    expect(suggestNotes(history, 'pho', '').map(item => item.note)).toEqual(['Phở bò', 'Lẩu phở']);
+    expect(suggestNotes(history, 'Phở bò', '')).toEqual([]);
+    expect(suggestNotes(history, '', 'cat-food').map(item => item.note)).toEqual(['Phở bò']);
+  });
+
+  it('brings back the category of a note written before', () => {
+    expect(categoryForNote(history, 'CA PHÊ highlands ')).toBe('cat-coffee');
+    expect(categoryForNote(history, 'Bún chả')).toBeUndefined();
+  });
+});
+
+describe('period comparison', () => {
+  it('cuts the previous period at the same day while the current one is running', () => {
+    expect(previousPeriod('month', '2026-12', '2026-12-09')).toMatchObject({from: '2026-11-01', to: '2026-11-09', partial: true});
+    expect(previousPeriod('month', '2026-03', '2026-03-31')).toMatchObject({from: '2026-02-01', to: '2026-02-28'});
+    expect(previousPeriod('month', '2026-11', '2026-12-09')).toMatchObject({to: '2026-10-31', partial: false});
+    expect(previousPeriod('year', '2026-12', '2026-12-09')).toMatchObject({from: '2025-01-01', to: '2025-12-09', partial: true});
   });
 });

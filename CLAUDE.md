@@ -10,15 +10,15 @@ The frontend is React 19, TypeScript and Vite. The backend is a Cloudflare Worke
 |---|---|
 | App shell, tabs, URL intents (`?add=1`, `?tab=budget`) | `src/App.tsx` |
 | Screens (Home, Stats, Budget, Accounts, Profile, Auth, QuickPage, Install) | `src/screens/` |
-| Profile sub-pages (Account, Data/Excel, Notifications, Shortcut, Theme) | `src/screens/profile/` |
+| Profile sub-pages (Account, Data/Excel, Notifications, Shortcut = combined guide for the quick-scan shortcut and the after-banking-app automation, Theme) | `src/screens/profile/` |
 | Bottom sheets (EntrySheet = add/edit entry, CategoryEditor, Browse, ...) | `src/sheets/` |
 | Tools (Debts, Savings, Investments, Recurring) | `src/tools/` |
 | Shared UI: `ui.tsx` (Toggle, `useToast`), Sheet, Keypad, entries | `src/components/` |
 | Local store: `store.ts` (IndexedDB, outbox sync, photos, recurring catch-up), `hooks.ts` (`useStore`, budget warnings, quick amounts), `undo.ts` | `src/store/` |
-| Browser helpers: `api.ts`, `push.ts`, `ocr.ts`, `xlsx.ts`, `theme.ts`, `platform.ts` | `src/lib/` |
-| Pure logic used by both client and worker: types, dates/streak, money, budget, receipt parsing, recurring, validation | `shared/` |
-| Worker: `index.ts` (all routes and the cron `scheduled`), `data.ts` (sync), `photos.ts` (R2), `push.ts` (VAPID and aes128gcm), `reminders.ts` (hourly cron), `lib.ts` (HttpError, auth helpers) | `worker/` |
-| D1 schema | `migrations/0001`–`0003` |
+| Browser helpers: `api.ts`, `push.ts`, `passkey.ts` (WebAuthn create/get), `ocr.ts`, `xlsx.ts`, `theme.ts`, `platform.ts` | `src/lib/` |
+| Pure logic used by both client and worker: types, dates (streak, previous period), money, budget (alerts), notes (note suggestions), receipt parsing, recurring, validation | `shared/` |
+| Worker: `index.ts` (all routes and the cron `scheduled`), `data.ts` (sync), `photos.ts` (R2), `push.ts` (VAPID and aes128gcm), `reminders.ts` (hourly cron), `nudge.ts` (rules for the after-banking-app reminder), `webauthn.ts` (passkey verification: CBOR, COSE→JWK, signatures), `lib.ts` (HttpError, auth helpers) | `worker/` |
+| D1 schema (0004: `budget_checked` + `records_entry_date` index for the hourly job; 0005: `passkeys`, `webauthn_challenges`; 0006: `nudges`, `nudge_called_at`, `nudged_at` on users) | `migrations/0001`–`0006` |
 | Push service worker (imported into the generated Workbox service worker) | `public/push-sw.js` |
 | Vendored Tesseract OCR (do not read; ignored by graphify) | `public/ocr/` |
 
@@ -30,12 +30,15 @@ The client calls `api('/api/x')` in `src/lib/api.ts`. The worker defines the mat
 |---|---|
 | POST `/auth/signup`, `/auth/signin`, `/auth/recover` | `screens/Auth.tsx` |
 | POST `/auth/signout` | `App.tsx` |
+| POST `/auth/passkey/options`, `/auth/passkey` (sign in with a passkey) | `lib/passkey.ts` ← `screens/Auth.tsx` |
+| GET `/passkeys`; POST `/passkeys/options`, `/passkeys`; DELETE `/passkeys/:id` | `lib/passkey.ts`, `screens/profile/Account.tsx` |
 | GET/PATCH `/me`; POST `/me/recovery`, `/me/password` | `App.tsx`, `screens/Profile.tsx`, `screens/profile/Account.tsx` |
 | GET/POST `/sync` | `store/store.ts` |
 | PUT/GET/DELETE `/photos/:id` | `store/store.ts` |
 | GET/POST `/invite` | `sheets/InviteQrSheet.tsx` |
 | GET/POST/DELETE `/shortcut` | `screens/profile/Shortcut.tsx`, `screens/Home.tsx` |
 | POST `/quick` (iOS Shortcut upload, Bearer token) | the iOS Shortcut |
+| GET/POST `/nudge?t=…` ("App → Is Closed" automation, same token as `/quick`) | the iOS Shortcuts automation; rules in `worker/nudge.ts` |
 | GET/DELETE/POST `/quick/:id`; GET/PUT `/quick/:id/photo` | `screens/QuickPage.tsx` |
 | GET/PATCH `/push`; POST `/push/subscribe`, `/push/unsubscribe`, `/push/test` | `lib/push.ts`, `screens/profile/Notifications.tsx` |
 | cron `0 * * * *` (evening reminder and budget alerts) | `worker/reminders.ts` `runReminders` |

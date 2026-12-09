@@ -5,13 +5,15 @@ import {parseReceipt, type RecentItem} from '../shared/receipt';
 import {validRecord, ID_PATTERN} from '../shared/validate';
 import {dateKey, isDateKey} from '../shared/dates';
 import {
-  type AppContext, type AppEnv, type UserRow, HttpError, checkName, checkPassword, clientIp, hashPassword, inviteCode,
+  type AppContext, type AppEnv, type UserRow, HttpError, base64url, checkName, checkPassword, clientIp, hashPassword, inviteCode,
   normalizeEmail, normalizeRecovery, now, randomToken, rateLimit, readJson, recoveryCode, safeEqual, seconds, sha256, verifyPassword,
 } from './lib';
 import {applyMutations, checkMutations, createBookStatements, pull} from './data';
 import {MAX_PHOTO_BYTES, deletePhoto, loadPhoto, photoVariant, storePhoto} from './photos';
 import {isPushEndpoint, pushToUser, vapidKeys} from './push';
-import {runReminders} from './reminders';
+import {localTime, runReminders} from './reminders';
+import {NUDGES_PER_DAY, nudgeDecision, nudgeMessage} from './nudge';
+import {challengeOf, verifyAssertion, verifyRegistration} from './webauthn';
 
 const SESSION_DAYS = 400;
 const QUICK_LINK_DAYS = 7;
@@ -138,6 +140,117 @@ app.post('/auth/signout', async c => {
   if (token) await c.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
   deleteCookie(c, cookieName(c), {path: '/', secure: cookieName(c).startsWith('__Host-')});
   return c.json({ok: true});
+});
+
+// ---------- Passkeys ----------
+const CHALLENGE_SECONDS = 300;
+const MAX_PASSKEYS = 10;
+/** Passkeys belong to the host the app is served from, so the local dev server and production keep separate ones. */
+const relyingParty = (c: AppContext) => {
+  const url = new URL(c.req.url);
+  return {rpId: url.hostname, origin: url.origin};
+};
+
+async function newChallenge(c: AppContext, userId: string | null): Promise<string> {
+  const challenge = randomToken();
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM webauthn_challenges WHERE expires_at <= ?').bind(seconds()),
+    c.env.DB.prepare('INSERT INTO webauthn_challenges (challenge, user_id, expires_at) VALUES (?, ?, ?)').bind(challenge, userId, seconds() + CHALLENGE_SECONDS),
+  ]);
+  return challenge;
+}
+
+/** Uses up the challenge signed by the browser. It must belong to this ceremony: the signed-in user when adding, nobody when signing in. */
+async function takeChallenge(c: AppContext, clientDataJSON: unknown, userId: string | null): Promise<string> {
+  const challenge = typeof clientDataJSON === 'string' ? challengeOf(clientDataJSON) : '';
+  const row = challenge ? await c.env.DB.prepare('DELETE FROM webauthn_challenges WHERE challenge = ? AND expires_at > ? RETURNING user_id')
+    .bind(challenge, seconds()).first<{user_id: string | null}>() : null;
+  if (!row || row.user_id !== userId) throw new HttpError(400, 'Phiên xác thực đã hết hạn. Hãy thử lại.');
+  return challenge;
+}
+
+async function passkeyList(c: AppContext, userId: string) {
+  const {results} = await c.env.DB.prepare('SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at')
+    .bind(userId).all<{id: string; name: string; created_at: number; last_used_at: number | null}>();
+  return results.map(row => ({id: row.id, name: row.name, createdAt: row.created_at, lastUsedAt: row.last_used_at}));
+}
+
+type CredentialBody = {credential?: {id?: unknown; response?: Record<string, unknown>}; name?: unknown};
+const field = (response: Record<string, unknown>, key: string) => typeof response[key] === 'string' ? response[key] as string : '';
+
+app.get('/passkeys', auth, async c => c.json({passkeys: await passkeyList(c, c.get('user').id)}));
+
+/** Options for navigator.credentials.create() on this device. */
+app.post('/passkeys/options', auth, async c => {
+  const user = c.get('user');
+  await rateLimit(c.env.DB, `passkey-new|${user.id}`, 20, 3600);
+  const existing = await passkeyList(c, user.id);
+  if (existing.length >= MAX_PASSKEYS) throw new HttpError(400, 'Bạn đã có tối đa 10 passkey. Hãy xóa bớt passkey cũ.');
+  return c.json({
+    challenge: await newChallenge(c, user.id),
+    rp: {id: relyingParty(c).rpId, name: 'CashKeeper'},
+    user: {id: base64url(new TextEncoder().encode(user.id)), name: user.email, displayName: user.name},
+    pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}],
+    timeout: CHALLENGE_SECONDS * 1000,
+    attestation: 'none',
+    authenticatorSelection: {residentKey: 'required', requireResidentKey: true, userVerification: 'required'},
+    excludeCredentials: existing.map(item => ({type: 'public-key', id: item.id})),
+  });
+});
+
+app.post('/passkeys', auth, async c => {
+  const user = c.get('user');
+  const body = await readJson<CredentialBody>(c, 100_000);
+  const response = body.credential?.response ?? {};
+  const challenge = await takeChallenge(c, response.clientDataJSON, user.id);
+  let created: Awaited<ReturnType<typeof verifyRegistration>>;
+  try {
+    created = await verifyRegistration({clientDataJSON: field(response, 'clientDataJSON'), attestationObject: field(response, 'attestationObject')}, {challenge, ...relyingParty(c)});
+  } catch {
+    throw new HttpError(400, 'Không tạo được passkey. Hãy thử lại.');
+  }
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 40) : 'Passkey';
+  const result = await c.env.DB.prepare('INSERT OR IGNORE INTO passkeys (id, user_id, public_key, alg, sign_count, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(created.credentialId, user.id, JSON.stringify(created.key.jwk), created.key.alg, created.signCount, name, now()).run();
+  if (!result.meta.changes) throw new HttpError(409, 'Passkey này đã được thêm rồi.');
+  return c.json({passkeys: await passkeyList(c, user.id)});
+});
+
+app.delete('/passkeys/:id', auth, async c => {
+  const user = c.get('user');
+  await c.env.DB.prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').bind(c.req.param('id'), user.id).run();
+  return c.json({passkeys: await passkeyList(c, user.id)});
+});
+
+/** Options for navigator.credentials.get(). No email is asked: the passkey itself says whose it is. */
+app.post('/auth/passkey/options', async c => {
+  sameOrigin(c);
+  await rateLimit(c.env.DB, `passkey|${clientIp(c)}`, 60, 900);
+  return c.json({challenge: await newChallenge(c, null), rpId: relyingParty(c).rpId, timeout: CHALLENGE_SECONDS * 1000, userVerification: 'required'});
+});
+
+app.post('/auth/passkey', async c => {
+  sameOrigin(c);
+  await rateLimit(c.env.DB, `passkey-in|${clientIp(c)}`, 30, 900);
+  const body = await readJson<CredentialBody>(c, 100_000);
+  const id = body.credential?.id;
+  const response = body.credential?.response ?? {};
+  const challenge = await takeChallenge(c, response.clientDataJSON, null);
+  const row = typeof id === 'string' && id.length <= 1400 ? await c.env.DB.prepare(`SELECT passkeys.public_key, passkeys.alg, passkeys.sign_count,
+      users.id, users.email, users.name, users.avatar, users.book_id, users.recovery_hash FROM passkeys JOIN users ON users.id = passkeys.user_id WHERE passkeys.id = ?`)
+    .bind(id).first<UserRow & {public_key: string; alg: number; sign_count: number}>() : null;
+  if (!row) throw new HttpError(401, 'Passkey này không còn trong tài khoản nào. Hãy đăng nhập bằng mật khẩu.');
+  let signCount: number;
+  try {
+    signCount = await verifyAssertion(
+      {clientDataJSON: field(response, 'clientDataJSON'), authenticatorData: field(response, 'authenticatorData'), signature: field(response, 'signature')},
+      {jwk: JSON.parse(row.public_key) as JsonWebKey, alg: row.alg}, row.sign_count, {challenge, ...relyingParty(c)});
+  } catch {
+    throw new HttpError(401, 'Không xác minh được passkey. Hãy thử lại.');
+  }
+  await c.env.DB.prepare('UPDATE passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?').bind(signCount, now(), id).run();
+  await startSession(c, row.id);
+  return c.json({user: profile(row)});
 });
 
 app.get('/me', async c => {
@@ -428,10 +541,12 @@ function deviceSettings(body: Record<string, unknown>) {
 
 app.get('/push', auth, async c => {
   const user = c.get('user');
-  const row = await c.env.DB.prepare(`SELECT reminder_hour, budget_alerts, (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = users.id) AS devices
-    FROM users WHERE id = ?`).bind(user.id).first<{reminder_hour: number | null; budget_alerts: number; devices: number}>();
+  const row = await c.env.DB.prepare(`SELECT reminder_hour, budget_alerts, nudges, nudge_called_at,
+      (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = users.id) AS devices
+    FROM users WHERE id = ?`).bind(user.id).first<{reminder_hour: number | null; budget_alerts: number; nudges: number; nudge_called_at: number | null; devices: number}>();
   const {publicKey} = await vapidKeys(c.env);
-  return c.json({publicKey, reminderHour: row?.reminder_hour ?? null, budgetAlerts: !!row?.budget_alerts, devices: row?.devices ?? 0});
+  return c.json({publicKey, reminderHour: row?.reminder_hour ?? null, budgetAlerts: !!row?.budget_alerts, devices: row?.devices ?? 0,
+    nudges: !!row?.nudges, nudgeCalledAt: row?.nudge_called_at ?? null});
 });
 
 app.post('/push/subscribe', auth, async c => {
@@ -470,9 +585,12 @@ app.patch('/push', auth, async c => {
   if (hour !== undefined && hour !== null && !(Number.isInteger(hour) && (hour as number) >= 0 && (hour as number) <= 23)) {
     throw new HttpError(400, 'Giờ nhắc không hợp lệ.');
   }
-  await c.env.DB.prepare(`UPDATE users SET reminder_hour = CASE WHEN ? THEN ? ELSE reminder_hour END,
-    budget_alerts = COALESCE(?, budget_alerts), tz_offset = COALESCE(?, tz_offset), lang = COALESCE(?, lang) WHERE id = ?`)
-    .bind(hour !== undefined ? 1 : 0, hour ?? null, typeof body.budgetAlerts === 'boolean' ? Number(body.budgetAlerts) : null, tzOffset, lang, user.id).run();
+  // Changing the alert switch clears budget_checked so the next hourly run looks at the budget again.
+  await c.env.DB.prepare(`UPDATE users SET reminder_hour = CASE WHEN ?1 THEN ?2 ELSE reminder_hour END,
+    budget_alerts = COALESCE(?3, budget_alerts), budget_checked = CASE WHEN ?3 IS NULL THEN budget_checked END,
+    tz_offset = COALESCE(?4, tz_offset), lang = COALESCE(?5, lang), nudges = COALESCE(?7, nudges) WHERE id = ?6`)
+    .bind(hour !== undefined ? 1 : 0, hour ?? null, typeof body.budgetAlerts === 'boolean' ? Number(body.budgetAlerts) : null, tzOffset, lang, user.id,
+      typeof body.nudges === 'boolean' ? Number(body.nudges) : null).run();
   return c.json({ok: true});
 });
 
@@ -481,11 +599,43 @@ app.post('/push/test', auth, async c => {
   await rateLimit(c.env.DB, `push-test|${user.id}`, 10, 3600);
   const body = await readJson(c);
   const en = body.lang === 'en';
-  const sent = await pushToUser(c.env, user.id, {
+  // kind "nudge" previews the reminder sent after leaving a banking app.
+  const sent = await pushToUser(c.env, user.id, body.kind === 'nudge' ? nudgeMessage(en ? 'en' : 'vi') : {
     title: 'CashKeeper', body: en ? 'Notifications are working.' : 'Thông báo đã hoạt động.', url: '/', tag: 'test',
   });
   if (!sent) throw new HttpError(400, 'Chưa gửi được. Hãy bật lại thông báo trên máy này.');
   return c.json({sent});
+});
+
+/**
+ * Called by the iOS Shortcuts automation "App → Is Closed" for banking and wallet apps. GET or POST both work,
+ * so the shortcut needs nothing but the link. Answers with what happened, for the shortcut's own debugging.
+ */
+app.on(['GET', 'POST'], '/nudge', async c => {
+  const bearer = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const token = c.req.query('t') || bearer || '';
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)) throw new HttpError(401, 'Thiếu mã phím tắt. Hãy sao chép lại liên kết trong CashKeeper.');
+  const user = await c.env.DB.prepare(`SELECT users.id, users.book_id, users.lang, users.tz_offset, users.nudges, users.nudged_at
+    FROM shortcut_tokens JOIN users ON users.id = shortcut_tokens.user_id WHERE token_hash = ?`).bind(await sha256(token))
+    .first<{id: string; book_id: string; lang: string; tz_offset: number; nudges: number; nudged_at: number | null}>();
+  if (!user) throw new HttpError(401, 'Liên kết phím tắt không còn hiệu lực. Hãy tạo lại trong CashKeeper.');
+  // A misbehaving automation can fire many times a minute; it must not cost much.
+  await rateLimit(c.env.DB, `nudge|${user.id}`, 60, 3600);
+  const time = now();
+  await c.env.DB.prepare('UPDATE users SET nudge_called_at = ? WHERE id = ?').bind(time, user.id).run();
+  // The newest change in the book (one indexed row): an entry or a quick scan just now means nothing was forgotten.
+  const latest = await c.env.DB.prepare('SELECT updated_at FROM records WHERE book_id = ? ORDER BY version DESC LIMIT 1')
+    .bind(user.book_id).first<{updated_at: number}>();
+  const {day, hour} = localTime(time, user.tz_offset);
+  const decision = nudgeDecision({enabled: !!user.nudges, hour, now: time, lastActivity: latest?.updated_at ?? null, lastNudge: user.nudged_at});
+  if (decision !== 'send') return c.json({sent: 0, skipped: decision});
+  try {
+    await rateLimit(c.env.DB, `nudge-day|${user.id}|${day}`, NUDGES_PER_DAY, 86400);
+  } catch {
+    return c.json({sent: 0, skipped: 'daily-limit'});
+  }
+  await c.env.DB.prepare('UPDATE users SET nudged_at = ? WHERE id = ?').bind(time, user.id).run();
+  return c.json({sent: await pushToUser(c.env, user.id, nudgeMessage(user.lang))});
 });
 
 app.all('*', c => c.json({error: 'Không tìm thấy.'}, 404));

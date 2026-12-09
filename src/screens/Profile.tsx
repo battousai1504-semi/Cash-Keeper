@@ -25,7 +25,7 @@ import {RecurringPage} from '../tools/Recurring';
 import {InvestmentsPage} from '../tools/Investments';
 
 const PAGES: Record<string, {title: string; render: () => ReactNode}> = {
-  shortcut: {title: t('Quét nhanh chuyển khoản'), render: () => <ShortcutPage />},
+  shortcut: {title: t('Phím tắt & tự động hoá'), render: () => <ShortcutPage />},
   notifications: {title: t('Thông báo'), render: () => <NotificationsPage />},
   theme: {title: t('Giao diện'), render: () => <ThemePage />},
   data: {title: t('Sao lưu & dữ liệu'), render: () => <DataPage />},
@@ -115,7 +115,7 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
       )}
 
       <div className="settings-group">
-        <Row icon={<Zap size={18} />} color="#FF9F0A" title={t('Quét nhanh chuyển khoản')} onClick={() => setPage('shortcut')} />
+        <Row icon={<Zap size={18} />} color="#FF9F0A" title={t('Phím tắt & tự động hoá')} onClick={() => setPage('shortcut')} />
         <Row icon={<Bell size={18} />} color="#FF453A" title={t('Thông báo')} onClick={() => setPage('notifications')} />
         <Row icon={<QrCode size={18} />} color="#0A84FF" title={t('Chia sẻ app')} onClick={() => sheets.open(<InviteQrSheet />, {full: true})} />
       </div>
@@ -143,7 +143,7 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
 
       <h2 className="group-title">{t('Tài khoản')}</h2>
       <div className="settings-group">
-        <Row icon={<KeyRound size={18} />} color="#636366" title={t('Tên & mật khẩu')} onClick={() => setPage('account')} />
+        <Row icon={<KeyRound size={18} />} color="#636366" title={t('Tên, mật khẩu & passkey')} onClick={() => setPage('account')} />
         <Row icon={<LogOut size={18} />} color="#FF453A" title={t('Đăng xuất')} danger onClick={async () => {
           const warning = store.pending ? t('Còn {n} thay đổi chưa gửi lên máy chủ và sẽ mất nếu đăng xuất.', {n: store.pending}) : t('Dữ liệu vẫn được giữ trên máy chủ.');
           if (await confirm(t('Đăng xuất?'), warning, t('Đăng xuất'))) await session.signOut();

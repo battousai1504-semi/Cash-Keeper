@@ -1,7 +1,7 @@
 import {useMemo} from 'react';
 import {ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight} from 'lucide-react';
 import type {Category, Entry, EntryType} from '../../shared/types';
-import {dateKey, daysInMonth, shiftMonth} from '../../shared/dates';
+import {dateKey, daysInMonth, previousPeriod, shiftMonth} from '../../shared/dates';
 import {monthLabel, shortMonth} from '../lib/format';
 import {compactMoney, money} from '../../shared/money';
 import {filterEntries, sortedWallets, totals, useStore} from '../store/hooks';
@@ -45,6 +45,17 @@ export function Stats({state, setState}: {state: StatsState; setState: (next: Pa
   const sum = totals(entries);
   const selected = entries.filter(entry => entry.type === state.type);
   const groups = groupByCategory(store, selected);
+  // The same stretch of the period before, for the ▲/▼ changes.
+  const previous = state.range === 'all' ? null : previousPeriod(state.range, state.month, dateKey());
+  const before = useMemo(() => previous ? filterEntries(store, {from: previous.from, to: previous.to, walletId: state.walletId}) : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store.revision, previous?.from, previous?.to, state.walletId]);
+  const beforeSum = totals(before);
+  const beforeByCategory = new Map<string, number>();
+  for (const entry of before) if (entry.type === state.type) beforeByCategory.set(entry.categoryId, (beforeByCategory.get(entry.categoryId) ?? 0) + entry.amount);
+  const compareLabel = !previous ? '' : state.range === 'month'
+    ? (previous.partial ? t('So với cùng kỳ {month} (đến ngày {day})', {month: monthLabel(previous.label), day: Number(previous.to.slice(8))}) : t('So với {month}', {month: monthLabel(previous.label)}))
+    : (previous.partial ? t('So với cùng kỳ năm {year}', {year: previous.label}) : t('So với năm {year}', {year: previous.label}));
   const savingsRate = sum.income > 0 ? Math.round((sum.income - sum.expense) / sum.income * 100) : null;
   const step = (direction: number) => setState({month: shiftMonth(state.month, state.range === 'year' ? direction * 12 : direction)});
   const label = state.range === 'month' ? monthLabel(state.month) : state.range === 'year' ? t('Năm {year}', {year}) : t('Toàn bộ thời gian');
@@ -65,24 +76,26 @@ export function Stats({state, setState}: {state: StatsState; setState: (next: Pa
       <div className="stat-pair selectable">
         <button type="button" className={`stat-card income ${state.type === 'income' ? 'selected' : ''}`} onClick={() => setState({type: 'income'})}>
           <span className="stat-icon"><ArrowDownLeft size={18} strokeWidth={2.6} /></span>
-          <div><span>{t('Thu')}</span><strong>{money(sum.income)}</strong></div>
+          <div><span>{t('Thu')}{previous && <Delta now={sum.income} before={beforeSum.income} good="up" />}</span><strong>{money(sum.income)}</strong></div>
         </button>
         <button type="button" className={`stat-card expense ${state.type === 'expense' ? 'selected' : ''}`} onClick={() => setState({type: 'expense'})}>
           <span className="stat-icon"><ArrowUpRight size={18} strokeWidth={2.6} /></span>
-          <div><span>{t('Chi')}</span><strong>{money(sum.expense)}</strong></div>
+          <div><span>{t('Chi')}{previous && <Delta now={sum.expense} before={beforeSum.expense} good="down" />}</span><strong>{money(sum.expense)}</strong></div>
         </button>
       </div>
       <div className="card balance-card">
         <div><span>{t('Chênh lệch')}</span><strong className={sum.balance >= 0 ? 'income' : 'expense'}>{money(sum.balance, 'auto')}</strong></div>
         <div className="right"><span>{t('Tỷ lệ tiết kiệm')}</span><strong>{savingsRate === null ? '—' : `${savingsRate}%`}</strong></div>
       </div>
+      {compareLabel && (beforeSum.income > 0 || beforeSum.expense > 0) && <p className="compare-note">▲▼ {compareLabel}</p>}
 
       <Segmented value={state.view} onChange={view => setState({view})} options={[['category', t('Danh mục')], ['cluster', t('Cụm ảnh')], ['trend', t('Xu hướng')]]} />
 
       {!selected.length ? (
         <Empty title={state.type === 'expense' ? t('Chưa có khoản chi') : t('Chưa có khoản thu')} text={t('Thử chọn kỳ khác hoặc ví khác.')} />
       ) : state.view === 'category' ? (
-        <CategoryBreakdown store={store} groups={groups} total={state.type === 'expense' ? sum.expense : sum.income} onOpen={openCategory} />
+        <CategoryBreakdown store={store} groups={groups} total={state.type === 'expense' ? sum.expense : sum.income} onOpen={openCategory}
+          before={previous ? beforeByCategory : undefined} good={state.type === 'expense' ? 'down' : 'up'} />
       ) : state.view === 'cluster' ? (
         <Clusters store={store} groups={groups} onOpen={openCategory} />
       ) : (
@@ -114,7 +127,18 @@ function Donut({groups, total}: {groups: Group[]; total: number}) {
   );
 }
 
-function CategoryBreakdown({store, groups, total, onOpen}: {store: Store; groups: Group[]; total: number; onOpen: (id: string) => void}) {
+/** Change against the previous period, coloured by whether it is good news (less spending, more income). */
+function Delta({now, before, good}: {now: number; before: number; good: 'up' | 'down'}) {
+  if (!before) return null;
+  const change = Math.round((now - before) / before * 100);
+  if (!change) return <span className="delta">=</span>;
+  const tone = change > 0 === (good === 'up') ? 'good' : 'bad';
+  return <span className={`delta ${tone}`}>{change > 0 ? '▲' : '▼'}{Math.abs(change) > 999 ? '999+' : Math.abs(change)}%</span>;
+}
+
+function CategoryBreakdown({store, groups, total, onOpen, before, good}: {
+  store: Store; groups: Group[]; total: number; onOpen: (id: string) => void; before?: Map<string, number>; good: 'up' | 'down';
+}) {
   return (
     <div className="card breakdown">
       <Donut groups={groups} total={total} />
@@ -127,7 +151,7 @@ function CategoryBreakdown({store, groups, total, onOpen}: {store: Store; groups
               <span className="breakdown-copy">
                 <span className="breakdown-top"><strong>{group.category?.name ?? t('Khác')}</strong><strong>{money(group.sum)}</strong></span>
                 <span className="bar"><i style={{width: `${Math.max(2, percent)}%`, background: group.category?.color}} /></span>
-                <span className="breakdown-sub"><span>{t('{n} giao dịch', {n: group.entries.length})}</span><span>{percent.toFixed(percent < 10 ? 1 : 0)}%</span></span>
+                <span className="breakdown-sub"><span>{t('{n} giao dịch', {n: group.entries.length})}{before && <Delta now={group.sum} before={before.get(group.id) ?? 0} good={good} />}</span><span>{percent.toFixed(percent < 10 ? 1 : 0)}%</span></span>
               </span>
             </button>
           );
