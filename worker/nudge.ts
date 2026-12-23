@@ -16,6 +16,14 @@ export function nudgeDecision(input: {enabled: boolean; hour: number; now: numbe
   return 'send';
 }
 
+export const NUDGE_SILENT_MS = 7 * 86400_000;
+
+/** The automation was set up but stopped calling: usually it still carries an old link. */
+export function nudgeSilent(input: {enabled: boolean; calledAt: number | null; linkAt: number | null; now: number}): boolean {
+  const since = Math.max(input.calledAt ?? 0, input.linkAt ?? 0);
+  return input.enabled && since > 0 && input.now - since > NUDGE_SILENT_MS;
+}
+
 export function nudgeMessage(lang: string): PushMessage {
   return lang === 'en'
     ? {title: 'Just made a payment?', body: 'Anything to write down? Tap to record it now.', url: '/?add=1', tag: 'nudge'}

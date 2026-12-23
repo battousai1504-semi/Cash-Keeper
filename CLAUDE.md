@@ -18,7 +18,7 @@ The frontend is React 19, TypeScript and Vite. The backend is a Cloudflare Worke
 | Browser helpers: `api.ts`, `push.ts`, `passkey.ts` (WebAuthn create/get), `ocr.ts`, `xlsx.ts`, `theme.ts`, `platform.ts` | `src/lib/` |
 | Pure logic used by both client and worker: types, dates (streak, previous period), money, budget (alerts), notes (note suggestions), receipt parsing, recurring, validation | `shared/` |
 | Worker: `index.ts` (all routes and the cron `scheduled`), `data.ts` (sync), `photos.ts` (R2), `push.ts` (VAPID and aes128gcm), `reminders.ts` (hourly cron), `nudge.ts` (rules for the after-banking-app reminder), `webauthn.ts` (passkey verification: CBOR, COSE→JWK, signatures), `lib.ts` (HttpError, auth helpers) | `worker/` |
-| D1 schema (0004: `budget_checked` + `records_entry_date` index for the hourly job; 0005: `passkeys`, `webauthn_challenges`; 0006: `nudges`, `nudge_called_at`, `nudged_at` on users) | `migrations/0001`–`0006` |
+| D1 schema (0004: `budget_checked` + `records_entry_date` index for the hourly job; 0005: `passkeys`, `webauthn_challenges`; 0006: `nudges`, `nudge_called_at`, `nudged_at` on users; 0007: `nudge_token_hash`, `nudge_token_at`) | `migrations/0001`–`0007` |
 | Push service worker (imported into the generated Workbox service worker) | `public/push-sw.js` |
 | Vendored Tesseract OCR (do not read; ignored by graphify) | `public/ocr/` |
 
@@ -36,11 +36,11 @@ The client calls `api('/api/x')` in `src/lib/api.ts`. The worker defines the mat
 | GET/POST `/sync` | `store/store.ts` |
 | PUT/GET/DELETE `/photos/:id` | `store/store.ts` |
 | GET/POST `/invite` | `sheets/InviteQrSheet.tsx` |
-| GET/POST/DELETE `/shortcut` | `screens/profile/Shortcut.tsx`, `screens/Home.tsx` |
+| GET/POST/DELETE `/shortcut`; POST `/shortcut/nudge` (separate link for the reminder) | `screens/profile/Shortcut.tsx`, `screens/Home.tsx` |
 | POST `/quick` (iOS Shortcut upload, Bearer token) | the iOS Shortcut |
-| GET/POST `/nudge?t=…` ("App → Is Closed" automation, same token as `/quick`) | the iOS Shortcuts automation; rules in `worker/nudge.ts` |
+| GET/POST `/nudge?t=…` ("App → Is Closed" automation; own token, older setups still use the `/quick` one) | the iOS Shortcuts automation; rules in `worker/nudge.ts` |
 | GET/DELETE/POST `/quick/:id`; GET/PUT `/quick/:id/photo` | `screens/QuickPage.tsx` |
-| GET/PATCH `/push`; POST `/push/subscribe`, `/push/unsubscribe`, `/push/test` | `lib/push.ts`, `screens/profile/Notifications.tsx` |
+| GET/PATCH `/push` (GET also feeds the "reminders have stopped" card on Home); POST `/push/subscribe`, `/push/unsubscribe`, `/push/test` | `lib/push.ts`, `screens/profile/Notifications.tsx` |
 | cron `0 * * * *` (evening reminder and budget alerts) | `worker/reminders.ts` `runReminders` |
 
 ## Conventions

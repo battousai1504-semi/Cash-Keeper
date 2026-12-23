@@ -223,6 +223,43 @@ describe('web push', () => {
     }
   });
 
+  it('gives the reminder its own link, so renewing the quick-scan link does not break it', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    try {
+      const start = Date.UTC(2026, 11, 9, 3, 0);
+      vi.setSystemTime(start);
+      const {call} = setup();
+      const {cookie} = await signup(call);
+      const create = async (path: string) => (await (await call(path, {method: 'POST', cookie})).json() as {token: string}).token;
+      const status = async (path: string) => (await call(path)).status;
+      const settings = async () => await (await call('/api/push', {cookie})).json() as {nudgeSilent: boolean; nudgeLinkAt: number | null};
+
+      // An automation from before the split uses the quick-scan token, and survives a new quick-scan link.
+      const shared = await create('/api/shortcut');
+      expect((await settings()).nudgeSilent).toBe(false); // never set up: nothing to warn about
+      expect(await status(`/api/nudge?t=${shared}`)).toBe(200);
+      await create('/api/shortcut');
+      expect(await status(`/api/nudge?t=${shared}`)).toBe(200);
+      expect((await call(`/api/quick?t=${shared}`, {method: 'POST', json: {text: 'x'}})).status).toBe(401);
+
+      // Its own link replaces that one, cannot add anything to the book, and is independent of the scan link.
+      const own = await create('/api/shortcut/nudge');
+      expect(await status(`/api/nudge?t=${shared}`)).toBe(401);
+      expect((await call(`/api/quick?t=${own}`, {method: 'POST', json: {text: 'x'}})).status).toBe(401);
+      await create('/api/shortcut');
+      expect(await status(`/api/nudge?t=${own}`)).toBe(200);
+
+      vi.setSystemTime(start + 6 * 86400_000);
+      expect((await settings()).nudgeSilent).toBe(false);
+      vi.setSystemTime(start + 8 * 86400_000);
+      expect((await settings()).nudgeSilent).toBe(true);
+      expect(await status(`/api/nudge?t=${own}`)).toBe(200);
+      expect((await settings()).nudgeSilent).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('announces category limits and starts over each month', () => {
     const budgets = [{id: 'c', month: '2026-11', categoryId: 'cat-coffee', amount: 100_000}];
     const entries = [{id: 'x', type: 'expense' as const, amount: 120_000, categoryId: 'cat-coffee', walletId: 'w', date: '2026-12-01', time: '', note: '', createdAt: 1}];

@@ -1,12 +1,13 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  AlertCircle, ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CloudOff, Images, Inbox as InboxIcon, List, Plus, RotateCcw, Search, X,
+  AlertCircle, ArrowDownLeft, ArrowUpRight, BellOff, CalendarDays, ChevronLeft, ChevronRight, CloudOff, Images, Inbox as InboxIcon, List, Plus, RotateCcw, Search, X,
 } from 'lucide-react';
 import type {Entry} from '../../shared/types';
 import {asDate, dateKey, daysInMonth, shiftDay, shiftMonth, streak, weekStart} from '../../shared/dates';
 import {api} from '../lib/api';
+import type {PushSettings} from '../lib/push';
 import {useSession} from '../session';
-import {WEEKDAYS, WEEKDAYS_STRIP, dayLabel, monthLabel, weekRangeLabel} from '../lib/format';
+import {WEEKDAYS, WEEKDAYS_STRIP, dateTime, dayLabel, monthLabel, weekRangeLabel} from '../lib/format';
 import {compactMoney, money} from '../../shared/money';
 import {budgetFor, filterEntries, sortedWallets, totals, useOnline, useStore} from '../store/hooks';
 import type {Store} from '../store/store';
@@ -105,6 +106,8 @@ export function Home({state, setState, navigate}: {state: HomeState; setState: (
           <ChevronRight size={18} />
         </button>
       )}
+
+      <NudgeSilentCard onOpen={() => navigate('profile', {page: 'nudge'})} />
 
       <WalletChips wallets={wallets} value={walletId} onChange={id => setState({walletId: id})} />
 
@@ -342,6 +345,38 @@ function StartChecklist({navigate, addEntry}: {navigate: Navigate; addEntry: () 
         </button>
       ))}
     </section>
+  );
+}
+
+const NUDGE_SILENT_KEY = 'cashkeeper-nudge-silent-hidden';
+let nudgeCheck: {userId: string; result: Promise<PushSettings | null>} | undefined;
+
+/** The banking-app automation used to call and then went quiet, which nobody notices because nothing happens. */
+function NudgeSilentCard({onOpen}: {onOpen: () => void}) {
+  const {user} = useSession();
+  const [settings, setSettings] = useState<PushSettings | null>(null);
+  const [hidden, setHidden] = useState(() => localStorage.getItem(NUDGE_SILENT_KEY));
+  useEffect(() => {
+    let live = true;
+    // Once per app start is enough; Home mounts again on every tab change.
+    if (nudgeCheck?.userId !== user.id) nudgeCheck = {userId: user.id, result: api<PushSettings>('/api/push').catch(() => null)};
+    nudgeCheck.result.then(result => { if (live) setSettings(result); });
+    return () => { live = false; };
+  }, [user.id]);
+  const mark = `${user.id}:${settings?.nudgeCalledAt ?? settings?.nudgeLinkAt}`;
+  if (!settings?.nudgeSilent || hidden === mark) return null;
+  return (
+    <div className="inbox-banner">
+      <span className="inbox-icon"><BellOff size={20} /></span>
+      <button type="button" className="banner-text" onClick={onOpen}>
+        <strong>{t('Nhắc ghi đã ngừng chạy')}</strong>
+        <small>{settings.nudgeCalledAt ? t('Tự động hoá gọi tới lần cuối {time}.', {time: dateTime(settings.nudgeCalledAt)}) : t('Chưa nhận được lần gọi nào từ tự động hoá.')} {t('Chạm để sửa.')}</small>
+      </button>
+      <button type="button" className="round-btn small plain" aria-label={t('Ẩn')} onClick={() => {
+        localStorage.setItem(NUDGE_SILENT_KEY, mark);
+        setHidden(mark);
+      }}><X size={18} /></button>
+    </div>
   );
 }
 

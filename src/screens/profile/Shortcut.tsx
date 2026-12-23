@@ -19,28 +19,28 @@ function Step({n, title, children}: {n: number; title: string; children: React.R
 
 type Tab = 'scan' | 'nudge';
 
-/** One secret link serves both guides: /api/quick for the quick scan, /api/nudge for the reminder automation. */
-function useShortcutLink() {
+/** Each guide has its own secret link, so renewing one never breaks the other. */
+function useSecretLink(path: string, warning: string) {
   const toast = useToast();
   const confirm = useConfirm();
   const [status, setStatus] = useState<Status | null>(null);
   const [url, setUrl] = useState('');
-  useEffect(() => { api<Status>('/api/shortcut').then(setStatus, () => setStatus({enabled: false, createdAt: null, lastUsedAt: null})); }, []);
   const create = async () => {
-    if (status?.enabled && !await confirm(t('Tạo liên kết mới?'), t('Liên kết cũ trong phím tắt quét nhanh và tự động hoá nhắc ghi sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào cả hai.'), t('Tạo mới'), false)) return;
+    if (status?.enabled && !await confirm(t('Tạo liên kết mới?'), warning, t('Tạo mới'), false)) return;
     try {
-      const result = await api<{url: string}>('/api/shortcut', {method: 'POST'});
+      const result = await api<{url: string}>(path, {method: 'POST'});
       setUrl(result.url);
       setStatus({enabled: true, createdAt: Date.now(), lastUsedAt: null});
     } catch (error) {
       toast(error instanceof Error ? error.message : t('Không tạo được liên kết.'), 'error');
     }
   };
-  return {status, url, create};
+  return {status, setStatus, url, create};
 }
-type ShortcutLink = ReturnType<typeof useShortcutLink>;
+type SecretLink = ReturnType<typeof useSecretLink>;
 
-function LinkBox({link, url}: {link: ShortcutLink; url: string}) {
+function LinkBox({link, note}: {link: SecretLink; note: string}) {
+  const {url} = link;
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -51,7 +51,7 @@ function LinkBox({link, url}: {link: ShortcutLink; url: string}) {
   };
   return (
     <>
-      <p>{t('Liên kết này chứa mã bí mật để phím tắt ghi vào sổ của bạn. Đừng gửi cho người khác.')}</p>
+      <p>{note}</p>
       {url ? (
         <div className="secret-box">
           <code>{url}</code>
@@ -73,19 +73,22 @@ function LinkBox({link, url}: {link: ShortcutLink; url: string}) {
 }
 
 /** Profile › Shortcuts & automation: the quick-scan shortcut and the "after a banking app" reminder. */
-export function ShortcutPage() {
-  const link = useShortcutLink();
-  const [tab, setTab] = useState<Tab>('scan');
+export function ShortcutPage({initial = 'scan'}: {initial?: Tab}) {
+  const [tab, setTab] = useState<Tab>(initial);
+  // Both links live here so a link just created survives switching tabs: it is shown only once.
+  const scan = useSecretLink('/api/shortcut', t('Liên kết cũ trong phím tắt sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào phím tắt.'));
+  const nudge = useSecretLink('/api/shortcut/nudge', t('Liên kết cũ trong tự động hoá sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào tự động hoá.'));
+  const setScan = scan.setStatus;
+  useEffect(() => { api<Status>('/api/shortcut').then(setScan, () => setScan({enabled: false, createdAt: null, lastUsedAt: null})); }, [setScan]);
   return (
     <div className="stack guide">
       <Segmented value={tab} onChange={setTab} options={[['scan', t('Quét nhanh')], ['nudge', t('Nhắc ghi chép')]]} />
-      {tab === 'scan' ? <ScanGuide link={link} /> : <NudgeGuide link={link} />}
+      {tab === 'scan' ? <ScanGuide link={scan} /> : <NudgeGuide link={nudge} />}
     </div>
   );
 }
 
-function ScanGuide({link}: {link: ShortcutLink}) {
-  const url = link.url;
+function ScanGuide({link}: {link: SecretLink}) {
   return (
     <>
       <section className="card hero-card">
@@ -98,7 +101,7 @@ function ScanGuide({link}: {link: ShortcutLink}) {
 
       <ol className="steps">
         <Step n={1} title={t('Tạo liên kết riêng của bạn')}>
-          <LinkBox link={link} url={url} />
+          <LinkBox link={link} note={t('Liên kết này chứa mã bí mật để phím tắt ghi vào sổ của bạn. Đừng gửi cho người khác.')} />
         </Step>
         <Step n={2} title={t('Tạo phím tắt trong app Phím tắt')}>
           {pick(
@@ -155,15 +158,18 @@ function ScanGuide({link}: {link: ShortcutLink}) {
   );
 }
 
-function NudgeGuide({link}: {link: ShortcutLink}) {
+function NudgeGuide({link}: {link: SecretLink}) {
   const toast = useToast();
   const [settings, setSettings] = useState<PushSettings | null>(null);
   const [onDevice, setOnDevice] = useState<boolean | null>(null);
-  const url = link.url.replace('/api/quick?', '/api/nudge?');
+  const {setStatus} = link;
   useEffect(() => {
-    api<PushSettings>('/api/push').then(setSettings, () => {});
+    api<PushSettings>('/api/push').then(result => {
+      setSettings(result);
+      setStatus({enabled: !!result.nudgeLinkAt, createdAt: result.nudgeLinkAt, lastUsedAt: result.nudgeCalledAt});
+    }, () => {});
     currentSubscription().then(subscription => setOnDevice(!!subscription && Notification.permission === 'granted'));
-  }, []);
+  }, [setStatus]);
 
   const toggle = async (nudges: boolean) => {
     if (!settings) return;
@@ -202,6 +208,7 @@ function NudgeGuide({link}: {link: ShortcutLink}) {
         <p className="small muted">{settings?.nudgeCalledAt
           ? t('Tự động hoá gọi tới lần cuối {time}.', {time: dateTime(settings.nudgeCalledAt)})
           : t('Chưa nhận được lần gọi nào từ tự động hoá.')}</p>
+        {settings?.nudgeSilent && <p className="warning-text small">{t('Đã hơn 7 ngày tự động hoá không gọi tới, có thể nó đang giữ liên kết cũ. Hãy tạo liên kết ở bước 1 rồi dán vào ô URL của tự động hoá.')}</p>}
         {(pushUnavailable() || onDevice === false) && (
           <p className="warning-text small">{pushUnavailable() === 'ios-browser'
             ? t('Thông báo chỉ hoạt động khi mở CashKeeper từ màn hình chính.')
@@ -211,7 +218,7 @@ function NudgeGuide({link}: {link: ShortcutLink}) {
 
       <ol className="steps">
         <Step n={1} title={t('Tạo liên kết riêng của bạn')}>
-          <LinkBox link={link} url={url} />
+          <LinkBox link={link} note={t('Liên kết này chỉ dùng để nhắc ghi, tách riêng với liên kết quét nhanh. Đừng gửi cho người khác.')} />
         </Step>
         <Step n={2} title={t('Tạo tự động hoá trong app Phím tắt')}>
           {pick(

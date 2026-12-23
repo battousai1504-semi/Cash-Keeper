@@ -12,7 +12,7 @@ import {applyMutations, checkMutations, createBookStatements, pull} from './data
 import {MAX_PHOTO_BYTES, deletePhoto, loadPhoto, photoVariant, storePhoto} from './photos';
 import {isPushEndpoint, pushToUser, vapidKeys} from './push';
 import {localTime, runReminders} from './reminders';
-import {NUDGES_PER_DAY, nudgeDecision, nudgeMessage} from './nudge';
+import {NUDGES_PER_DAY, nudgeDecision, nudgeMessage, nudgeSilent} from './nudge';
 import {challengeOf, verifyAssertion, verifyRegistration} from './webauthn';
 
 const SESSION_DAYS = 400;
@@ -372,11 +372,23 @@ app.post('/shortcut', auth, async c => {
   const user = c.get('user');
   const token = randomToken(24);
   await c.env.DB.batch([
+    // An automation that still uses the quick-scan link keeps working: its old link lives on for reminders only.
+    c.env.DB.prepare(`UPDATE users SET nudge_token_hash = (SELECT token_hash FROM shortcut_tokens WHERE user_id = users.id),
+      nudge_token_at = (SELECT created_at FROM shortcut_tokens WHERE user_id = users.id)
+      WHERE id = ? AND nudge_token_hash IS NULL AND nudge_called_at IS NOT NULL`).bind(user.id),
     c.env.DB.prepare('DELETE FROM shortcut_tokens WHERE user_id = ?').bind(user.id),
     c.env.DB.prepare('INSERT INTO shortcut_tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)').bind(await sha256(token), user.id, now()),
   ]);
   const origin = new URL(c.req.url).origin;
   return c.json({token, url: `${origin}/api/quick?t=${token}`});
+});
+
+/** A separate link for the banking-app reminder: it can only trigger a reminder, and renewing one link leaves the other working. */
+app.post('/shortcut/nudge', auth, async c => {
+  const token = randomToken(24);
+  await c.env.DB.prepare('UPDATE users SET nudge_token_hash = ?, nudge_token_at = ? WHERE id = ?')
+    .bind(await sha256(token), now(), c.get('user').id).run();
+  return c.json({token, url: `${new URL(c.req.url).origin}/api/nudge?t=${token}`});
 });
 
 app.delete('/shortcut', auth, async c => {
@@ -541,12 +553,13 @@ function deviceSettings(body: Record<string, unknown>) {
 
 app.get('/push', auth, async c => {
   const user = c.get('user');
-  const row = await c.env.DB.prepare(`SELECT reminder_hour, budget_alerts, nudges, nudge_called_at,
+  const row = await c.env.DB.prepare(`SELECT reminder_hour, budget_alerts, nudges, nudge_called_at, nudge_token_at,
       (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = users.id) AS devices
-    FROM users WHERE id = ?`).bind(user.id).first<{reminder_hour: number | null; budget_alerts: number; nudges: number; nudge_called_at: number | null; devices: number}>();
+    FROM users WHERE id = ?`).bind(user.id).first<{reminder_hour: number | null; budget_alerts: number; nudges: number; nudge_called_at: number | null; nudge_token_at: number | null; devices: number}>();
   const {publicKey} = await vapidKeys(c.env);
   return c.json({publicKey, reminderHour: row?.reminder_hour ?? null, budgetAlerts: !!row?.budget_alerts, devices: row?.devices ?? 0,
-    nudges: !!row?.nudges, nudgeCalledAt: row?.nudge_called_at ?? null});
+    nudges: !!row?.nudges, nudgeCalledAt: row?.nudge_called_at ?? null, nudgeLinkAt: row?.nudge_token_at ?? null,
+    nudgeSilent: nudgeSilent({enabled: !!row?.nudges, calledAt: row?.nudge_called_at ?? null, linkAt: row?.nudge_token_at ?? null, now: now()})});
 });
 
 app.post('/push/subscribe', auth, async c => {
@@ -615,8 +628,9 @@ app.on(['GET', 'POST'], '/nudge', async c => {
   const bearer = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
   const token = c.req.query('t') || bearer || '';
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) throw new HttpError(401, 'Thiếu mã phím tắt. Hãy sao chép lại liên kết trong CashKeeper.');
-  const user = await c.env.DB.prepare(`SELECT users.id, users.book_id, users.lang, users.tz_offset, users.nudges, users.nudged_at
-    FROM shortcut_tokens JOIN users ON users.id = shortcut_tokens.user_id WHERE token_hash = ?`).bind(await sha256(token))
+  // Automations set up before the reminder had its own link still carry the quick-scan token.
+  const user = await c.env.DB.prepare(`SELECT id, book_id, lang, tz_offset, nudges, nudged_at FROM users
+    WHERE nudge_token_hash = ?1 OR id = (SELECT user_id FROM shortcut_tokens WHERE token_hash = ?1)`).bind(await sha256(token))
     .first<{id: string; book_id: string; lang: string; tz_offset: number; nudges: number; nudged_at: number | null}>();
   if (!user) throw new HttpError(401, 'Liên kết phím tắt không còn hiệu lực. Hãy tạo lại trong CashKeeper.');
   // A misbehaving automation can fire many times a minute; it must not cost much.

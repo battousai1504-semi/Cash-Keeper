@@ -286,6 +286,7 @@ strong, b { font-weight: 650; }
 .inbox-banner { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 20px; text-align: left; color: var(--text);
   background: linear-gradient(135deg, color-mix(in srgb, var(--orange) 26%, var(--card)), var(--card)); border: 1px solid color-mix(in srgb, var(--orange) 40%, transparent); }
 .inbox-banner > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; }
+.banner-text { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; color: inherit; }
 .inbox-banner small { color: var(--text-2); font-size: calc(13px * var(--fs)); }
 .sync-chip { display: inline-flex; align-items: center; gap: 4px; height: 40px; padding: 0 12px; border-radius: 999px; font-weight: 700; font-size: calc(14px * var(--fs));
   color: var(--orange); background: color-mix(in srgb, var(--orange) 16%, var(--card)); }

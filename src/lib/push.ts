@@ -2,7 +2,7 @@ import {api} from './api';
 import {lang} from '../i18n';
 import {detectPlatform} from './platform';
 
-export interface PushSettings {publicKey: string; reminderHour: number | null; budgetAlerts: boolean; devices: number; nudges: boolean; nudgeCalledAt: number | null}
+export interface PushSettings {publicKey: string; reminderHour: number | null; budgetAlerts: boolean; devices: number; nudges: boolean; nudgeCalledAt: number | null; nudgeLinkAt: number | null; nudgeSilent: boolean}
 
 /** Why this device cannot get notifications, or null when it can. */
 export function pushUnavailable(): 'ios-browser' | 'unsupported' | null {

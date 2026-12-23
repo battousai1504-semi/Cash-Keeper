@@ -644,7 +644,6 @@ export const EN: Record<string, string> = {
   'Không xác minh được passkey. Hãy thử lại.': 'Could not verify the passkey. Please try again.',
   // Shortcuts & automation, banking-app reminder
   'Phím tắt & tự động hoá': 'Shortcuts & automation',
-  'Liên kết cũ trong phím tắt quét nhanh và tự động hoá nhắc ghi sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào cả hai.': 'The old link in the quick scan shortcut and the reminder automation will stop working. Paste the new link into both.',
   'Quét nhanh': 'Quick scan',
   'Nhắc ghi chép': 'Reminder',
   'Rời app ngân hàng, CashKeeper nhắc bạn ghi lại': 'Leave your banking app, CashKeeper reminds you to record it',
@@ -660,4 +659,9 @@ export const EN: Record<string, string> = {
   'Gửi thử lời nhắc': 'Send a test reminder',
   'CashKeeper không nhắc khi bạn vừa ghi khoản nào trong 10 phút, khi đã nhắc trong 30 phút qua, hoặc từ 23:00 đến 7:00. Mỗi ngày nhắc tối đa 6 lần.': 'CashKeeper stays quiet if you recorded something in the last 10 minutes, already reminded you in the last 30 minutes, or between 23:00 and 7:00. At most 6 reminders a day.',
   'Liên kết phím tắt không còn hiệu lực. Hãy tạo lại trong CashKeeper.': 'This shortcut link no longer works. Create a new one in CashKeeper.',
+  'Liên kết cũ trong tự động hoá sẽ ngừng hoạt động. Bạn cần dán liên kết mới vào tự động hoá.': 'The old link in your automation will stop working. You will need to paste the new link into the automation.',
+  'Liên kết này chỉ dùng để nhắc ghi, tách riêng với liên kết quét nhanh. Đừng gửi cho người khác.': 'This link only triggers reminders and is separate from the quick scan link. Do not share it.',
+  'Đã hơn 7 ngày tự động hoá không gọi tới, có thể nó đang giữ liên kết cũ. Hãy tạo liên kết ở bước 1 rồi dán vào ô URL của tự động hoá.': 'The automation has not called in for over 7 days, so it may still have an old link. Create a link in step 1 and paste it into the URL field of the automation.',
+  'Nhắc ghi đã ngừng chạy': 'Reminders have stopped',
+  'Chạm để sửa.': 'Tap to fix.',
 };

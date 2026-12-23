@@ -26,6 +26,7 @@ import {InvestmentsPage} from '../tools/Investments';
 
 const PAGES: Record<string, {title: string; render: () => ReactNode}> = {
   shortcut: {title: t('Phím tắt & tự động hoá'), render: () => <ShortcutPage />},
+  nudge: {title: t('Phím tắt & tự động hoá'), render: () => <ShortcutPage initial="nudge" />},
   notifications: {title: t('Thông báo'), render: () => <NotificationsPage />},
   theme: {title: t('Giao diện'), render: () => <ThemePage />},
   data: {title: t('Sao lưu & dữ liệu'), render: () => <DataPage />},
