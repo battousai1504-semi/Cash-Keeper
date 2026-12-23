@@ -14,6 +14,8 @@ import {Keypad} from '../components/Keypad';
 import {Photo} from '../components/Photo';
 import {pickImage, preparePhoto} from '../lib/image';
 import {readReceipt} from '../lib/ocr';
+import {readWithAi} from '../lib/scan';
+import {useSession} from '../session';
 import {CategoryEditor} from './CategoryEditor';
 import {useRemoveWithUndo} from '../store/undo';
 import {t} from '../i18n';
@@ -47,6 +49,7 @@ function initialCategory(store: Store, type: EntryType, note: string): string {
 
 export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheetProps) {
   const store = useStore();
+  const session = useSession();
   const close = useCloseSheet();
   const cancel = useRequestClose();
   const sheets = useSheets();
@@ -68,7 +71,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
   const [scan, setScan] = useState<{progress: number; message: string} | null>(null);
   const [keypad, setKeypad] = useState(!existing && !start && !inbox);
   const [saving, setSaving] = useState(false);
-  const touched = useRef({category: !!existing, amount: !!existing || !!inbox?.amount, note: !!existing, date: !!existing});
+  const touched = useRef({type: !!existing, category: !!existing, amount: !!existing || !!inbox?.amount, note: !!existing, date: !!existing});
   const [noteFocus, setNoteFocus] = useState(false);
 
   // Most likely categories first, for the strip above the keypad.
@@ -119,21 +122,34 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
     setCategoryId(id);
   };
 
+  // Only the latest scan may fill the form: another photo can be picked while one is being read.
+  const scanRun = useRef(0);
   const runScan = async (image: Blob) => {
+    const run = ++scanRun.current;
     setScan({progress: 0, message: t('Đang đọc số tiền…')});
     try {
-      const result = await readReceipt(image, progress => setScan({progress, message: t('Đang đọc số tiền…')}));
+      const reading = session.user.aiScan === false ? null : await readWithAi('/api/scan', {body: image});
+      if (run !== scanRun.current) return;
+      const result = reading ?? await readReceipt(image, progress => { if (run === scanRun.current) setScan({progress, message: t('Đang đọc số tiền…')}); });
+      if (run !== scanRun.current) return;
+      let options = categories;
+      if (reading?.amount && !touched.current.type) {
+        setType(reading.type);
+        options = sortedCategories(store, reading.type);
+      }
       if (result.amount && !touched.current.amount) setAmount(result.amount);
       if (result.date && !touched.current.date) setDay(result.date);
       if (result.time && !touched.current.date) setTime(result.time);
       if (result.note && !touched.current.note) setNote(result.note);
-      if (result.note && !touched.current.category) {
-        const guess = guessFromText(categories, result.note);
+      const hint = `${result.note} ${reading?.counterparty ?? ''}`.trim();
+      if (hint && !touched.current.category) {
+        const guess = guessFromText(options, hint);
         if (guess) setCategoryId(guess.id);
       }
       setScan(result.amount ? null : {progress: 1, message: t('Chưa thấy số tiền. Nhập tay giúp mình nhé.')});
       if (!result.amount) setKeypad(true);
     } catch {
+      if (run !== scanRun.current) return;
       setScan({progress: 1, message: t('Không đọc được ảnh. Có thể nhập tay.')});
       setKeypad(true);
     }
@@ -231,7 +247,7 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
       <div className="sheet-body editor-body" onClick={event => {
         if (!(event.target as HTMLElement).closest('.amount-display')) setKeypad(false);
       }}>
-        <Segmented value={type} onChange={setType} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
+        <Segmented value={type} onChange={value => { touched.current.type = true; setType(value); }} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
 
         <button type="button" className={`amount-display ${type === 'income' ? 'income' : 'expense'} ${keypad ? 'editing' : ''}`} onClick={() => setKeypad(true)}>
           <span className="amount-sign">{type === 'income' ? '+' : '−'}</span>
@@ -253,13 +269,13 @@ export function EntrySheet({entryId, inboxId, date, walletId, start}: EntrySheet
               <Photo src={preview} alt={t('Ảnh giao dịch')} />
               {scan && (
                 <div className={`scan-status ${scan.progress < 1 ? 'busy' : ''}`}>
-                  <ScanText size={16} /> {scan.message}{scan.progress < 1 && ` ${Math.round(scan.progress * 100)}%`}
+                  <ScanText size={16} /> {scan.message}{scan.progress > 0 && scan.progress < 1 && ` ${Math.round(scan.progress * 100)}%`}
                 </div>
               )}
               <div className="photo-actions">
                 <button type="button" onClick={rescan} aria-label={t('Đọc lại ảnh')}><RefreshCw size={18} /></button>
                 <button type="button" onClick={() => choosePhoto('library')} aria-label={t('Đổi ảnh')}><ImagePlus size={18} /></button>
-                <button type="button" onClick={() => { setNewPhoto(null); setPhotoId(undefined); setScan(null); }} aria-label={t('Bỏ ảnh')}><X size={18} /></button>
+                <button type="button" onClick={() => { scanRun.current++; setNewPhoto(null); setPhotoId(undefined); setScan(null); }} aria-label={t('Bỏ ảnh')}><X size={18} /></button>
               </div>
             </div>
           ) : (

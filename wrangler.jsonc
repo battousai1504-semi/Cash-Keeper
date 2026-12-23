@@ -19,6 +19,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Reads payment photos (worker/extract.ts). Without this block the on-device reader is used.
+  "ai": {"binding": "AI"},
   // Photos are stored in R2. Remove this block to keep photos in D1 instead (smaller limit).
   "r2_buckets": [
     {"binding": "PHOTOS", "bucket_name": "cashkeeper-photos"}

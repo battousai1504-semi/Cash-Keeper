@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react';
 import {
   Bell, ChevronLeft, ChevronRight, Cloud, CloudOff, Download, FileSpreadsheet, HandCoins, KeyRound, Languages, LogOut, Palette, PiggyBank,
-  QrCode, Repeat, ShieldAlert, Tags, TrendingUp, Zap, Camera,
+  QrCode, Repeat, ShieldAlert, Tags, TrendingUp, Zap, Camera, ScanText,
 } from 'lucide-react';
 import {InviteQrSheet} from '../sheets/InviteQrSheet';
 import {useOnline, useStore} from '../store/hooks';
@@ -16,6 +16,7 @@ import {lang, setLang, t} from '../i18n';
 import type {Profile as ProfileType} from '../../shared/types';
 import {ShortcutPage} from './profile/Shortcut';
 import {NotificationsPage} from './profile/Notifications';
+import {ScanPage} from './profile/Scan';
 import {ThemePage} from './profile/Theme';
 import {DataPage, ExportSheet} from './profile/Data';
 import {AccountPage} from './profile/Account';
@@ -28,6 +29,7 @@ const PAGES: Record<string, {title: string; render: () => ReactNode}> = {
   shortcut: {title: t('Phím tắt & tự động hoá'), render: () => <ShortcutPage />},
   nudge: {title: t('Phím tắt & tự động hoá'), render: () => <ShortcutPage initial="nudge" />},
   notifications: {title: t('Thông báo'), render: () => <NotificationsPage />},
+  scan: {title: t('Đọc ảnh bằng AI'), render: () => <ScanPage />},
   theme: {title: t('Giao diện'), render: () => <ThemePage />},
   data: {title: t('Sao lưu & dữ liệu'), render: () => <DataPage />},
   account: {title: t('Tài khoản'), render: () => <AccountPage />},
@@ -132,6 +134,7 @@ export function Profile({page, setPage}: {page: string; setPage: (page: string) 
       <h2 className="group-title">{t('Tùy chỉnh')}</h2>
       <div className="settings-group">
         <Row icon={<Tags size={18} />} color="#BF5AF2" title={t('Danh mục & sticker')} onClick={() => sheets.open(<CategoriesSheet />, {full: true})} />
+        <Row icon={<ScanText size={18} />} color="#34C759" title={t('Đọc ảnh bằng AI')} detail={session.user.aiScan === false ? t('Tắt') : t('Bật')} onClick={() => setPage('scan')} />
         <Row icon={<Palette size={18} />} color="#64D2FF" title={t('Giao diện')} onClick={() => setPage('theme')} />
         <Row icon={<Languages size={18} />} color="#30B0C7" title={t('Ngôn ngữ')} detail={lang === 'en' ? 'English' : 'Tiếng Việt'} onClick={chooseLanguage} />
       </div>

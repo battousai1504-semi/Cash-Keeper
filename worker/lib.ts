@@ -4,6 +4,8 @@ export interface Bindings {
   DB: D1Database;
   PHOTOS?: R2Bucket;
   ASSETS?: Fetcher;
+  /** Workers AI, used to read payment photos. Without it the on-device reader is used. */
+  AI?: Ai;
   /** Optional: when set, new accounts must enter this code unless they join with a family invite. */
   SIGNUP_CODE?: string;
 }
@@ -15,6 +17,7 @@ export interface UserRow {
   avatar: string | null;
   book_id: string;
   recovery_hash?: string | null;
+  ai_scan?: number;
 }
 
 export type AppEnv = {Bindings: Bindings; Variables: {user: UserRow}};

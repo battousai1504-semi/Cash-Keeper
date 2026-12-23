@@ -10,6 +10,7 @@ import {
 } from './lib';
 import {applyMutations, checkMutations, createBookStatements, pull} from './data';
 import {MAX_PHOTO_BYTES, deletePhoto, loadPhoto, photoVariant, storePhoto} from './photos';
+import {readPhoto} from './extract';
 import {isPushEndpoint, pushToUser, vapidKeys} from './push';
 import {localTime, runReminders} from './reminders';
 import {NUDGES_PER_DAY, nudgeDecision, nudgeMessage, nudgeSilent} from './nudge';
@@ -22,6 +23,7 @@ const app = new Hono<AppEnv>().basePath('/api');
 const cookieName = (c: AppContext) => new URL(c.req.url).protocol === 'https:' ? '__Host-sid' : 'sid';
 const profile = (user: UserRow): Profile => ({
   id: user.id, name: user.name, email: user.email, avatar: user.avatar, bookId: user.book_id, hasRecovery: !!user.recovery_hash,
+  aiScan: user.ai_scan !== 0,
 });
 
 app.onError((error, c) => {
@@ -47,7 +49,7 @@ async function startSession(c: AppContext, userId: string) {
 async function currentUser(c: AppContext): Promise<UserRow | null> {
   const token = getCookie(c, cookieName(c));
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-  return c.env.DB.prepare(`SELECT users.id, email, name, avatar, book_id, recovery_hash FROM sessions JOIN users ON users.id = sessions.user_id
+  return c.env.DB.prepare(`SELECT users.id, email, name, avatar, book_id, recovery_hash, ai_scan FROM sessions JOIN users ON users.id = sessions.user_id
     WHERE token_hash = ? AND expires_at > ?`).bind(await sha256(token), seconds()).first<UserRow>();
 }
 
@@ -103,7 +105,7 @@ app.post('/auth/signin', async c => {
   const password = checkPassword(body.password, false);
   await rateLimit(c.env.DB, `signin|${clientIp(c)}`, 30, 900);
   await rateLimit(c.env.DB, `signin|${email}`, 10, 900);
-  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, recovery_hash, password_hash FROM users WHERE email = ?')
+  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, recovery_hash, ai_scan, password_hash FROM users WHERE email = ?')
     .bind(email).first<UserRow & {password_hash: string}>();
   if (!await verifyPassword(password, user?.password_hash) || !user) throw new HttpError(401, 'Email hoặc mật khẩu chưa đúng.');
   await startSession(c, user.id);
@@ -119,7 +121,7 @@ app.post('/auth/recover', async c => {
   const password = checkPassword(body.password, true);
   await rateLimit(c.env.DB, `recover|${clientIp(c)}`, 20, 3600);
   await rateLimit(c.env.DB, `recover|${email}`, 5, 3600);
-  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, recovery_hash FROM users WHERE email = ?').bind(email).first<UserRow>();
+  const user = await c.env.DB.prepare('SELECT id, email, name, avatar, book_id, recovery_hash, ai_scan FROM users WHERE email = ?').bind(email).first<UserRow>();
   const given = await sha256(code || 'none');
   if (!user?.recovery_hash || code.length !== 16 || !safeEqual(user.recovery_hash, given)) {
     throw new HttpError(400, 'Email hoặc mã khôi phục chưa đúng.');
@@ -237,7 +239,7 @@ app.post('/auth/passkey', async c => {
   const response = body.credential?.response ?? {};
   const challenge = await takeChallenge(c, response.clientDataJSON, null);
   const row = typeof id === 'string' && id.length <= 1400 ? await c.env.DB.prepare(`SELECT passkeys.public_key, passkeys.alg, passkeys.sign_count,
-      users.id, users.email, users.name, users.avatar, users.book_id, users.recovery_hash FROM passkeys JOIN users ON users.id = passkeys.user_id WHERE passkeys.id = ?`)
+      users.id, users.email, users.name, users.avatar, users.book_id, users.recovery_hash, users.ai_scan FROM passkeys JOIN users ON users.id = passkeys.user_id WHERE passkeys.id = ?`)
     .bind(id).first<UserRow & {public_key: string; alg: number; sign_count: number}>() : null;
   if (!row) throw new HttpError(401, 'Passkey này không còn trong tài khoản nào. Hãy đăng nhập bằng mật khẩu.');
   let signCount: number;
@@ -270,8 +272,9 @@ app.patch('/me', auth, async c => {
     }
     avatar = body.avatar;
   }
-  await c.env.DB.prepare('UPDATE users SET name = ?, avatar = ? WHERE id = ?').bind(name, avatar, user.id).run();
-  return c.json({user: profile({...user, name, avatar})});
+  const aiScan = typeof body.aiScan === 'boolean' ? Number(body.aiScan) : user.ai_scan ?? 1;
+  await c.env.DB.prepare('UPDATE users SET name = ?, avatar = ?, ai_scan = ? WHERE id = ?').bind(name, avatar, aiScan, user.id).run();
+  return c.json({user: profile({...user, name, avatar, ai_scan: aiScan})});
 });
 
 /** Creates a new recovery code (the old one stops working). Needs the current password. */
@@ -316,6 +319,9 @@ app.post('/sync', auth, async c => {
 });
 
 // ---------- Photos ----------
+/** Reads a photo picked in the app, before it is saved. Same answer as `/quick/:id/read`. */
+app.post('/scan', auth, async c => c.json({reading: await readPhoto(c.env, c.get('user'), await readBytes(c))}));
+
 async function readBytes(c: AppContext): Promise<Uint8Array> {
   if (Number(c.req.header('content-length') || 0) > MAX_PHOTO_BYTES) throw new HttpError(413, 'Ảnh lớn hơn 15 MB.');
   return new Uint8Array(await c.req.arrayBuffer());
@@ -507,6 +513,16 @@ app.get('/quick/:id/photo', async c => {
   const {link, inbox} = await quickLink(c);
   if (!inbox?.photoId) return c.json({error: 'Không có ảnh.'}, 404);
   return (await loadPhoto(c.env, link.book_id, inbox.photoId, photoVariant(c.req.query('v')))) ?? c.json({error: 'Không có ảnh.'}, 404);
+});
+
+/** Reads the screenshot with AI. `reading: null` tells the page to use the on-device reader instead. */
+app.post('/quick/:id/read', async c => {
+  const {link, inbox} = await quickLink(c);
+  if (!inbox?.photoId) return c.json({reading: null});
+  const user = await c.env.DB.prepare('SELECT id, name, ai_scan FROM users WHERE id = ?').bind(link.user_id).first<{id: string; name: string; ai_scan: number}>();
+  if (!user || user.ai_scan === 0 || !c.env.AI) return c.json({reading: null});
+  const photo = await loadPhoto(c.env, link.book_id, inbox.photoId, 'full');
+  return c.json({reading: photo && await readPhoto(c.env, user, new Uint8Array(await photo.arrayBuffer()))});
 });
 
 app.put('/quick/:id/photo', async c => {

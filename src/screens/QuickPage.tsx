@@ -1,6 +1,6 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {CheckCircle2, ScanText, Trash2} from 'lucide-react';
-import type {Category, EntryType, Inbox, Wallet} from '../../shared/types';
+import type {AiReading, Category, EntryType, Inbox, Wallet} from '../../shared/types';
 import {dateKey} from '../../shared/dates';
 import {longDayLabel} from '../lib/format';
 import {money, formatNumber} from '../../shared/money';
@@ -8,6 +8,7 @@ import {findDuplicate, fold, suggestCategoryName, type RecentItem} from '../../s
 import {api} from '../lib/api';
 import {preparePhoto} from '../lib/image';
 import {readReceipt} from '../lib/ocr';
+import {readWithAi} from '../lib/scan';
 import {CategoryIcon, Segmented, WalletChips} from '../components/ui';
 import {Keypad} from '../components/Keypad';
 import {DuplicateNotice} from '../components/DuplicateNotice';
@@ -34,7 +35,12 @@ export function QuickPage() {
   const [time, setTime] = useState('');
   const [note, setNote] = useState('');
   const [keypad, setKeypad] = useState(false);
-  const [scan, setScan] = useState('');
+  const [scan, setScan] = useState<{message: string; busy: boolean} | null>(null);
+  // The amount the phone's own text recognition found, offered when the AI read a different one.
+  const [otherAmount, setOtherAmount] = useState(0);
+  const currentType = useRef(type);
+  currentType.current = type;
+  const touched = useRef({type: false, amount: false, category: false, date: false, note: false});
   const [state, setState] = useState<'edit' | 'saving' | 'saved' | 'discarded'>('edit');
 
   useEffect(() => {
@@ -58,14 +64,51 @@ export function QuickPage() {
     }, failure => setError(failure.message));
   }, [id, key, headers]);
 
+  /** Fills in what the AI read, leaving alone anything already changed by hand. */
+  const applyReading = (reading: AiReading, found: number) => {
+    const {current} = touched;
+    if (reading.amount && !current.amount) {
+      setAmount(reading.amount);
+      setKeypad(false);
+      if (found && found !== reading.amount) setOtherAmount(found);
+    }
+    if (!reading.amount) return;
+    const nextType = current.type ? currentType.current : reading.type;
+    setType(nextType);
+    if (reading.date && !current.date) {
+      setDate(reading.date);
+      if (reading.time) setTime(reading.time);
+    }
+    if (reading.note && !current.note) setNote(reading.note);
+    if (!current.category) {
+      const hints = suggestCategoryName(`${reading.note} ${reading.counterparty}`);
+      const match = (data?.categories ?? []).filter(category => category.type === nextType)
+        .find(category => hints.some(hint => fold(category.name).includes(fold(hint))));
+      if (match) setCategoryId(match.id);
+    }
+  };
+
   // Load the screenshot, then replace the original PNG with a compact JPEG and a thumbnail for the app.
   useEffect(() => {
     if (!data?.inbox?.photoId) return;
     let url = '';
     let cancelled = false;
     (async () => {
+      const found = data.inbox?.amount ?? 0;
+      setScan({message: t('AI đang đọc ảnh…'), busy: true});
+      const aiReading = readWithAi(`/api/quick/${encodeURIComponent(id)}/read`, {headers}).then(reading => {
+        if (cancelled) return reading;
+        if (reading) applyReading(reading, found);
+        if (reading || found) setScan(reading && !reading.amount && !found ? {message: t('Chưa thấy số tiền, nhập tay giúp mình nhé.'), busy: false} : null);
+        return reading;
+      });
       const response = await fetch(`/api/quick/${encodeURIComponent(id)}/photo`, {headers});
-      if (!response.ok || cancelled) return;
+      if (cancelled) return;
+      if (!response.ok) {
+        await aiReading;
+        if (!cancelled) setScan(current => current?.busy ? null : current);
+        return;
+      }
       const blob = await response.blob();
       url = URL.createObjectURL(blob);
       setPhoto(url);
@@ -76,16 +119,17 @@ export function QuickPage() {
           await fetch(`/api/quick/${encodeURIComponent(id)}/photo?v=full`, {method: 'PUT', headers: {...headers, 'content-type': 'image/jpeg'}, body: prepared.full});
         }
       }
-      if (!data.inbox?.amount && !cancelled) {
-        setScan(t('Đang đọc số tiền… 0%'));
+      // Without the AI (switched off, offline, over the limit) the phone reads the photo when no amount is known yet.
+      if (!await aiReading && !found && !cancelled) {
+        setScan({message: t('Đang đọc số tiền… 0%'), busy: true});
         try {
-          const result = await readReceipt(prepared?.full ?? blob, progress => setScan(t('Đang đọc số tiền… {n}%', {n: Math.round(progress * 100)})));
+          const result = await readReceipt(prepared?.full ?? blob, progress => { if (!cancelled) setScan({message: t('Đang đọc số tiền… {n}%', {n: Math.round(progress * 100)}), busy: true}); });
           if (cancelled) return;
-          if (result.amount) { setAmount(current => current || result.amount!); setKeypad(false); }
-          if (result.note) setNote(current => current || result.note);
-          setScan(result.amount ? '' : t('Chưa thấy số tiền, nhập tay giúp mình nhé.'));
+          if (result.amount && !touched.current.amount) { setAmount(result.amount); setKeypad(false); }
+          if (result.note && !touched.current.note) setNote(current => current || result.note);
+          setScan(result.amount ? null : {message: t('Chưa thấy số tiền, nhập tay giúp mình nhé.'), busy: false});
         } catch {
-          setScan(t('Không đọc được ảnh, nhập tay giúp mình nhé.'));
+          if (!cancelled) setScan({message: t('Không đọc được ảnh, nhập tay giúp mình nhé.'), busy: false});
         }
       }
     })().catch(() => {});
@@ -152,21 +196,26 @@ export function QuickPage() {
       </header>
       <div className="quick-body" onClick={event => { if (!(event.target as HTMLElement).closest('.amount-display, .keypad')) setKeypad(false); }}>
         {photo && <div className="quick-photo"><img src={photo} alt={t('Ảnh chuyển khoản')} /></div>}
-        {scan && <p className="scan-status busy"><ScanText size={16} /> {scan}</p>}
+        {scan && <p className={`scan-status ${scan.busy ? 'busy' : ''}`} role="status"><ScanText size={16} /> {scan.message}</p>}
         {duplicate && <DuplicateNotice item={duplicate} categories={data.categories ?? []} busy={state === 'saving'} onDiscard={discard} />}
-        <Segmented value={type} onChange={setType} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
+        <Segmented value={type} onChange={value => { touched.current.type = true; setType(value); }} options={[['expense', t('Khoản chi')], ['income', t('Khoản thu')]]} />
         <button type="button" className={`amount-display ${type} ${keypad ? 'editing' : ''}`} onClick={() => setKeypad(true)}>
           <span className="amount-sign">{type === 'income' ? '+' : '−'}</span>
           <span className="amount-value" style={{'--len': formatNumber(amount).length} as React.CSSProperties}>{formatNumber(amount)}</span>
           <span className="amount-unit">{t('đ')}</span>
           {keypad && <span className="caret" />}
         </button>
+        {otherAmount > 0 && otherAmount !== amount && (
+          <button type="button" className="chip other-amount" onClick={() => { touched.current.amount = true; setAmount(otherAmount); setOtherAmount(0); }}>
+            {t('Hay là {amount}?', {amount: money(otherAmount)})}
+          </button>
+        )}
         <section className="editor-section">
           <h3>{t('Khoản này là gì?')}</h3>
           <div className="category-grid">
             {categories.map(category => (
               <button key={category.id} type="button" className={`category-cell ${category.id === categoryId ? 'selected' : ''}`} style={{'--c': category.color} as React.CSSProperties}
-                onClick={() => setCategoryId(category.id)}>
+                onClick={() => { touched.current.category = true; setCategoryId(category.id); }}>
                 <CategoryIcon category={category} size={46} /><span>{category.name}</span>
               </button>
             ))}
@@ -174,15 +223,15 @@ export function QuickPage() {
         </section>
         <section className="editor-section"><h3>{t('Ví')}</h3><WalletChips wallets={data.wallets ?? []} value={walletId} onChange={setWalletId} allLabel="" /></section>
         <div className="form-row">
-          <label className="field compact"><span className="field-label">{t('Ngày')}</span><input type="date" value={date} onChange={event => event.target.value && setDate(event.target.value)} /></label>
-          <label className="field compact"><span className="field-label">{t('Giờ')}</span><input type="time" value={time} onChange={event => setTime(event.target.value)} /></label>
+          <label className="field compact"><span className="field-label">{t('Ngày')}</span><input type="date" value={date} onChange={event => { touched.current.date = true; if (event.target.value) setDate(event.target.value); }} /></label>
+          <label className="field compact"><span className="field-label">{t('Giờ')}</span><input type="time" value={time} onChange={event => { touched.current.date = true; setTime(event.target.value); }} /></label>
         </div>
         <label className="field"><span className="field-label">{t('Ghi chú')}</span>
-          <input value={note} maxLength={300} placeholder={t('Nội dung chuyển khoản')} onFocus={() => setKeypad(false)} onChange={event => setNote(event.target.value)} /></label>
+          <input value={note} maxLength={300} placeholder={t('Nội dung chuyển khoản')} onFocus={() => setKeypad(false)} onChange={event => { touched.current.note = true; setNote(event.target.value); }} /></label>
         {error && <p className="form-error">{error}</p>}
         <div style={{height: keypad ? 420 : 110}} />
       </div>
-      {keypad ? <Keypad value={amount} onChange={setAmount} onDone={() => setKeypad(false)} /> : (
+      {keypad ? <Keypad value={amount} onChange={value => { touched.current.amount = true; setAmount(value); }} onDone={() => setKeypad(false)} /> : (
         <div className="quick-save">
           <button type="button" className="btn primary block large" disabled={state === 'saving' || !amount} onClick={save}>
             {state === 'saving' ? t('Đang lưu…') : amount ? t('Lưu {amount}', {amount: money(amount)}) : t('Lưu')}

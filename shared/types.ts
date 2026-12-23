@@ -145,7 +145,10 @@ export interface Mutation {
 
 export interface Member { id: string; name: string; email: string; avatar?: string | null; owner: boolean }
 
-export interface Profile { id: string; name: string; email: string; avatar?: string | null; bookId: string; hasRecovery?: boolean }
+export interface Profile { id: string; name: string; email: string; avatar?: string | null; bookId: string; hasRecovery?: boolean; /** Photos may be read by the AI model. */ aiScan?: boolean }
+
+/** What the AI model read from a payment photo; amount is null when the photo shows no payment. */
+export interface AiReading { amount: number | null; type: EntryType; date: string; time: string; note: string; counterparty: string }
 
 export interface PullResponse {
   version: number;
