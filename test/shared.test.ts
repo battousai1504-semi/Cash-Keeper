@@ -8,6 +8,28 @@ import type {Entry} from '../shared/types';
 import type {Recurring} from '../shared/types';
 
 describe('receipt parser', () => {
+  it('takes what was paid, not the discount, the original price or the cash handed over', () => {
+    // The small raised "đ" is often read as another character.
+    expect(parseReceipt('-9.000s\nThành công\nTổng ưu đãi 10.000đ\nThời gian hoàn thành 02 Th12 2026 11:15\nBạn đã thanh toán 9.000đ'))
+      .toMatchObject({amount: 9000, date: '2026-12-02', time: '11:15'});
+    expect(parseReceipt('19.0004\nTổng ưu đãi 10.000đ\nThời gian thanh toán 02 Th12 2026, 03:14PM\nBạn đã thanh toán 9.000đ'))
+      .toMatchObject({amount: 9000, date: '2026-12-02', time: '15:14'});
+    expect(parseReceipt('MUA GÓI CƯỚC\n-8.000đ\nThời gian 10:23 - 14/12/2026\nGiá gốc 10.000đ\nGiá giảm -2.000đ'))
+      .toMatchObject({amount: 8000, date: '2026-12-14', time: '10:23'});
+    expect(parseReceipt('Đang xử lý\n80,481s\nTK Ngân hàng liên kết').amount).toBe(80481);
+    expect(parseReceipt('12 Tổng 74,400\nTiền mặt VND 204,000\nTiền mặt (Hoàn) VND 129,600').amount).toBe(74400);
+    // Still a real amount, and a balance under its label still is not.
+    expect(parseReceipt('Hoàn tiền thành công 50.000đ').amount).toBe(50000);
+    expect(parseReceipt('Số dư\n2,084,087').amount).toBeNull();
+    expect(parseReceipt('Biến động số dư\n- 50,000 VND\nSố dư: 857,000').amount).toBe(50000);
+  });
+
+  it('reads dates written with an abbreviated month', () => {
+    expect(parseReceipt('Ngày thực hiện\n4 thg 12, 2026 lúc 12:55')).toMatchObject({date: '2026-12-04', time: '12:55'});
+    expect(parseReceipt('Ngày 5 tháng 12 năm 2026')).toMatchObject({date: '2026-12-05'});
+    expect(parseReceipt('12:42 08/12/2026')).toMatchObject({date: '2026-12-08', time: '12:42'});
+  });
+
   it('reads Vietnamese bank transfer screenshots', () => {
     const result = parseReceipt(`Chuyển tiền thành công
 -1.250.000 VND

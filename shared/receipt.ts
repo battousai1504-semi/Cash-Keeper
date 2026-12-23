@@ -11,14 +11,14 @@ export interface ReceiptResult {
 }
 
 const AMOUNT_LABELS: [RegExp, number][] = [
-  [/\b(?:tong\s+(?:cong|thanh\s+toan|hoa\s+don|tien)|thanh\s+tien|(?:so\s+)?tien\s+(?:da\s+)?(?:chuyen|thanh\s+toan)|so\s+tien\s+giao\s+dich)\b/, 100],
+  [/\b(?:tong\s+(?:cong|thanh\s+toan|hoa\s+don|tien)|thanh\s+tien|(?:so\s+)?tien\s+(?:da\s+)?(?:chuyen|thanh\s+toan)|so\s+tien\s+giao\s+dich|ban\s+da\s+thanh\s+toan|paid\s+by)\b/, 100],
   [/\b(?:grand\s+total|total\s+(?:amount|paid|payment)|amount\s+(?:paid|sent|transferred)|transaction\s+amount|tai\s+khoan\s+(?:ghi\s+no|ghi\s+co))\b/, 98],
   [/\b(?:so\s+tien|can\s+thanh\s+toan|khach\s+phai\s+tra|tong\s+gia\s+tri|gia\s+tri\s+giao\s+dich|so\s+tien\s+nhan)\b/, 90],
-  [/\b(?:amount|total|payment\s+amount)\b/, 85],
+  [/\b(?:amount|total|payment\s+amount)\b|^\s*(?:\d+\s+)?tong(?=\s+\d)/, 85],
 ];
-const AMOUNT_EXCLUSIONS = /\b(?:so\s+du|balance|ma\s+(?:(?:giao\s+)?dich|tham\s+chieu|xac\s+thuc|hoa\s+don|don\s+hang|qr)|reference|ref\s*\.|txn\s+id|transaction\s+(?:id|code|no)|trace\s+no|so\s+tai\s+khoan|tai\s+khoan\s+(?:nguon|nhan|gui|thu\s+huong)|account\s+(?:number|no)|stk|phi(?:\s+giao\s+dich)?|fees?|thue|vat|giam\s+gia|discount|tam\s+tinh|sub\s*total|tien\s+thua|tien\s+khach\s+dua|cash\s+(?:tendered|received)|change\s+due)\b/;
+const AMOUNT_EXCLUSIONS = /\b(?:so\s+du|balance|ma\s+(?:(?:giao\s+)?dich|tham\s+chieu|xac\s+thuc|hoa\s+don|don\s+hang|qr)|reference|ref\s*\.|txn\s+id|transaction\s+(?:id|code|no)|trace\s+no|so\s+tai\s+khoan|tai\s+khoan\s+(?:nguon|nhan|gui|thu\s+huong)|account\s+(?:number|no)|stk|phi(?:\s+giao\s+dich)?|fees?|thue|vat|giam\s+gia|gia\s+(?:giam|goc)|uu\s+dai|voucher|hoan\s+xu|discount|tam\s+tinh|sub\s*total|tien\s+thua|tien\s+khach\s+dua|cash\s+(?:tendered|received)|change\s+due)\b|^\s*tien\s+mat\b/;
 const NOTE_LABEL = /^\s*(?:noi\s+dung(?:\s+(?:chuyen\s+(?:khoan|tien)|giao\s+dich|thanh\s+toan))?|loi\s+nhan|dien\s+giai|ghi\s+chu|transaction\s+(?:details|description)|description|remark|message|memo)\b/;
-const DATE_LABEL = /\b(?:ngay\s*(?:gio\s*)?(?:giao\s+dich|thanh\s+toan|lap|chuyen)|thoi\s+gian|(?:transaction|payment)\s+(?:date|time)|date\s*(?:and|&)\s*time)\b/;
+const DATE_LABEL = /\b(?:ngay\s*(?:gio\s*)?(?:giao\s+dich|thanh\s+toan|lap|chuyen|thuc\s+hien)|thoi\s+gian|(?:transaction|payment)\s+(?:date|time)|date\s*(?:and|&)\s*time)\b/;
 const BANK_CONTEXT = /\b(?:chuyen\s+(?:khoan|tien)|ngan\s+hang|napas|bank(?:ing)?|giao\s+dich|tai\s+khoan|transfer)\b/;
 const CURRENCY = /(?:\b(?:vnd|vnđ|dong|đong|đồng)\b|[₫đĐ])/iu;
 const AMOUNT_TOKEN = /\d{1,3}(?:[., '’]\d{3})+(?:[.,]\d{2})?(?![\d/.,-])|\d{1,12}(?:[.,]\d{2})?(?![\d/.,-])/g;
@@ -72,6 +72,12 @@ function extractAmount(lines: string[]): number | null {
       break;
     }
     if (exclusion) continue;
+    // A headline amount whose small raised "đ" was read as another character: "-9.000s", "19.0004".
+    const headline = /^\s*[+−-]?\s*(\d{1,3}(?:[.,]\d{3})+)\s?[^\s\d.,%]?\s*$/u.exec(line) ?? /^\s*[+−-]?\s*(\d{1,3}(?:[.,]\d{3})+)\d$/.exec(line);
+    // The value under a "Số dư" label, but not under the "Biến động số dư" heading of a bank alert.
+    const isBalance = /^\s*(?:so\s+du|(?:(?:available|current)\s+)?balance)\b/.test(fold(lines[index - 1] ?? '')) && !amountTokens(lines[index - 1]).length;
+    if (isBalance) continue;
+    if (headline) candidates.push({value: Number(headline[1].replace(/[.,]/g, '')), score: 45});
     const tokens = amountTokens(line);
     add(tokens.filter(token => token.currency), 40);
     if (tokens.length === 1 && /^\s*[+:−-]?\s*\d[\d., '’]*\s*$/.test(line)) add(tokens.filter(token => token.grouped), 20);
@@ -94,11 +100,14 @@ function dateIn(line: string): string {
     const date = validDate(iso[1], iso[2], iso[3]);
     if (date) return date;
   }
-  const vi = /\b(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4}|\d{2})\b/.exec(line)
-    ?? /\b(\d{1,2})\s+thang\s+(\d{1,2})\s*,?\s+(?:nam\s+)?(\d{4})\b/.exec(fold(line));
-  if (!vi) return '';
-  const [, day, month, year] = vi;
-  return validDate(year.length === 2 ? `20${year}` : year, month, day);
+  // Try every candidate: in "10:23 - 14/12/2026" the first match starts at the minutes.
+  for (const pattern of [/(?:^|[^\d:])(\d{1,2})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{4}|\d{2})\b/g, /\b(\d{1,2})\s+th[a-z]{0,3}\.?\s*(\d{1,2})\s*,?\s+(?:nam\s+)?(\d{4})\b/g]) {
+    for (const [, day, month, year] of fold(line).matchAll(pattern)) {
+      const date = validDate(year.length === 2 ? `20${year}` : year, month, day);
+      if (date) return date;
+    }
+  }
+  return '';
 }
 
 function timeIn(line: string): string {
